@@ -9,9 +9,12 @@
 
 剩余工作：
 
-1. 在具备真实后端的 darwin 主机完成 Seatbelt + 双代理协议 + detach 宽限期验收。
-2. 在 Linux / Windows 实机复核规则核心与 FS/NET 后端；跨编译和 vet 不算行为验证。
-3. 发布前复核 CHANGELOG、版本号和三仓集成结果。
+1. 在 Linux / Windows 实机复核规则核心与 FS/NET 后端；跨编译和 vet 不算行为验证。
+2. 后续发布前复核 CHANGELOG、版本号和三仓集成结果。
+
+darwin 已于 2026-10-27 在 mbp 的非嵌套沙箱环境完成：`go test ./...`、
+`go test -race ./...` 全绿，`TestRunProcessUsesForcedEgressProxy` 与
+`TestSeatbeltNetworkRulePriority` 真实执行通过（非 skip）。
 
 不可改变的原则：
 
@@ -199,11 +202,12 @@ NO_PROXY / no_proxy
 
 剩余：
 
-- darwin 在真实 Seatbelt 可用环境做端到端代理验证；当前开发执行环境无可用后端，相关
-  集成测试会明确 skip，不能记为通过。
 - linux/windows 做规则核心与 FS 后端实机验证。
 - 跨 `GOOS` 编译或 vet 不等于沙箱行为通过。
 - 版本号按发布纪律另行确认，不在本次实现中升级。
+
+darwin 的真实 Seatbelt 与强制代理端到端验证已在 mbp 完成；嵌套 exec 沙箱中的
+`sandbox_apply: Operation not permitted` 不再误判为主机缺少 Seatbelt。
 
 ## 4. 实施顺序
 
