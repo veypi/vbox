@@ -11,13 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 type egressLease struct {
-	cache    *resourceCache
-	key      cacheKey
 	endpoint *egressEndpoint
 	once     sync.Once
 }
@@ -27,45 +24,27 @@ func (l *egressLease) release() {
 		return
 	}
 	l.once.Do(func() {
-		if l.cache != nil {
-			l.cache.release(l.key)
-		} else if l.endpoint != nil {
+		if l.endpoint != nil {
 			_ = l.endpoint.Close()
 		}
 	})
 }
 
-func acquireEgressEndpoint(cache *resourceCache, snapshot NetRuleSet) (*egressLease, error) {
+// 每次进程启动使用独立 endpoint：listener、凭证和 tunnel 配额均不跨进程共享。
+func acquireEgressEndpoint(ctx context.Context, snapshot NetRuleSet) (*egressLease, error) {
 	snapshot = cloneNetRuleSet(snapshot)
-	if cache == nil {
-		endpoint, err := newEgressEndpoint(snapshot)
-		if err != nil {
-			return nil, err
-		}
-		return &egressLease{endpoint: endpoint}, nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	key := netSnapshotCacheKey(snapshot, snapshot.UpstreamProxy)
-	value, _, err := cache.acquire(key, func() (cacheResource, error) {
-		endpoint, err := newEgressEndpoint(snapshot)
-		if err != nil {
-			return cacheResource{}, err
-		}
-		return cacheResource{
-			value: endpoint,
-			close: endpoint.Close,
-			dead:  endpoint.dead,
-			busy:  endpoint.busy,
-		}, nil
-	})
+	endpoint, err := newEgressEndpoint(snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("start egress proxy: %w", err)
 	}
-	endpoint, ok := value.(*egressEndpoint)
-	if !ok {
-		cache.release(key)
-		return nil, fmt.Errorf("start egress proxy: invalid cached endpoint")
+	if err := ctx.Err(); err != nil {
+		_ = endpoint.Close()
+		return nil, err
 	}
-	return &egressLease{cache: cache, key: key, endpoint: endpoint}, nil
+	return &egressLease{endpoint: endpoint}, nil
 }
 
 const (
@@ -90,11 +69,8 @@ type egressEndpoint struct {
 	closed        chan struct{}
 	closeOnce     sync.Once
 	wg            sync.WaitGroup
-	deadFlag      atomic.Bool
 	requests      chan struct{}
 	tunnels       chan struct{}
-	activeRequest atomic.Int64
-	activeTunnel  atomic.Int64
 	handlerMu     sync.Mutex
 	handlerClosed bool
 	handlers      sync.WaitGroup
@@ -175,7 +151,6 @@ func (e *egressEndpoint) serveHTTP() {
 	defer e.wg.Done()
 	err := e.httpServer.Serve(e.httpListener)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) && !e.isClosed() {
-		e.deadFlag.Store(true)
 		e.cancel()
 	}
 }
@@ -188,7 +163,6 @@ func (e *egressEndpoint) serveSOCKS() {
 			if e.isClosed() {
 				return
 			}
-			e.deadFlag.Store(true)
 			e.cancel()
 			return
 		}
@@ -219,8 +193,6 @@ func (e *egressEndpoint) isClosed() bool {
 	}
 }
 
-func (e *egressEndpoint) dead() bool { return e.deadFlag.Load() }
-
 func (e *egressEndpoint) beginHandler() bool {
 	e.handlerMu.Lock()
 	defer e.handlerMu.Unlock()
@@ -242,46 +214,34 @@ func (e *egressEndpoint) requestContext(parent context.Context) (context.Context
 	}
 }
 
-func (e *egressEndpoint) busy() bool {
-	return e.activeRequest.Load() > 0 || e.activeTunnel.Load() > 0
-}
-
 func (e *egressEndpoint) acquireRequest() bool {
-	e.activeRequest.Add(1)
 	select {
 	case e.requests <- struct{}{}:
 		return true
 	case <-e.closed:
-		e.activeRequest.Add(-1)
 		return false
 	default:
-		e.activeRequest.Add(-1)
 		return false
 	}
 }
 
 func (e *egressEndpoint) releaseRequest() {
 	<-e.requests
-	e.activeRequest.Add(-1)
 }
 
 func (e *egressEndpoint) acquireTunnel() bool {
-	e.activeTunnel.Add(1)
 	select {
 	case e.tunnels <- struct{}{}:
 		return true
 	case <-e.closed:
-		e.activeTunnel.Add(-1)
 		return false
 	default:
-		e.activeTunnel.Add(-1)
 		return false
 	}
 }
 
 func (e *egressEndpoint) releaseTunnel() {
 	<-e.tunnels
-	e.activeTunnel.Add(-1)
 }
 
 func (e *egressEndpoint) Close() error {

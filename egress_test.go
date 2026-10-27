@@ -343,35 +343,34 @@ func TestValidateUpstreamProxy(t *testing.T) {
 	}
 }
 
-func TestEgressCacheAndTransportReservation(t *testing.T) {
-	cache := newResourceCache()
+func TestEgressProcessIsolationAndTransportReservation(t *testing.T) {
 	snapshot := NetRuleSet{Rules: []NetRule{{HostPort: "127.0.0.1:12345", Allow: true}}, Default: false}
-	first, err := acquireEgressEndpoint(cache, snapshot)
+	first, err := acquireEgressEndpoint(t.Context(), snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := acquireEgressEndpoint(cache, snapshot)
+	second, err := acquireEgressEndpoint(t.Context(), snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.endpoint != second.endpoint {
-		t.Fatal("same net snapshot did not reuse endpoint")
+	if first.endpoint == second.endpoint {
+		t.Fatal("same net snapshot shared an endpoint across processes")
 	}
 	first.release()
+	if second.endpoint.isClosed() {
+		t.Fatal("releasing one process closed another process endpoint")
+	}
 	second.release()
 	other := cloneNetRuleSet(snapshot)
 	other.UpstreamProxy = "http://127.0.0.1:1"
-	third, err := acquireEgressEndpoint(cache, other)
+	third, err := acquireEgressEndpoint(t.Context(), other)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if third.endpoint == first.endpoint {
-		t.Fatal("different upstream proxy shared endpoint")
+	if third.endpoint == first.endpoint || third.endpoint == second.endpoint {
+		t.Fatal("different upstream proxy reused a process endpoint")
 	}
 	third.release()
-	if err := cache.Close(); err != nil {
-		t.Fatal(err)
-	}
 
 	reservedSnapshot := NetRuleSet{Rules: []NetRule{{HostPort: "localhost:23456", Allow: false, Level: 255}}, Default: false}
 	plan, err := compileNetPlan("darwin", reservedSnapshot, netCapsForPlatform("darwin"), "127.0.0.1:23456", "127.0.0.1:23457")

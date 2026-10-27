@@ -63,6 +63,7 @@ func (m *Manager) RunProcess(ctx context.Context, opts StartOptions, stdin io.Re
 		}
 		var err error
 		spec := processSpec(opts, logf)
+		spec.ctx = ctx
 		spec.resources = m.cache
 		plan, err = planConfined(spec)
 		if err != nil {

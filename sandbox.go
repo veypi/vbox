@@ -3,6 +3,7 @@
 package vbox
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -81,6 +82,7 @@ var (
 // confineSpec 是一次沙箱包装的完整输入（三域授权模型快照 + 等级/工作区/argv）。
 // 快照语义：每次 Start 读当次值（set_config/grant 动态生效），已启动进程不回溯。
 type confineSpec struct {
+	ctx       context.Context
 	workdir   string
 	argv      []string
 	fsRules   FSRuleSet
@@ -92,6 +94,13 @@ type confineSpec struct {
 
 func processSpec(opts StartOptions, logf func(string, ...any)) confineSpec {
 	return confineSpec{workdir: opts.Workdir, argv: opts.Exec, fsRules: opts.Policy.FS, netRules: opts.Policy.Net, logf: logf}
+}
+
+func (s confineSpec) context() context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
 }
 
 func (s confineSpec) denyPatterns() []string {

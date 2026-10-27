@@ -1,6 +1,7 @@
 package vbox
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -47,17 +48,6 @@ func fsDenyCacheKey(patterns []string) cacheKey {
 	return newCacheKey("fs-deny", parts...)
 }
 
-func netSnapshotCacheKey(snapshot NetRuleSet, upstreamProxy string) cacheKey {
-	parts := []string{
-		"net-v1", "address-guard-v1", "loopback-v1", runtime.GOOS,
-		strconv.FormatBool(snapshot.Default), upstreamProxy,
-	}
-	for _, rule := range snapshot.Rules {
-		parts = append(parts, rule.HostPort, strconv.FormatBool(rule.Allow), strconv.Itoa(int(rule.Level)))
-	}
-	return newCacheKey("net", parts...)
-}
-
 func fsSnapshotCacheKey(snapshot FSRuleSet) cacheKey {
 	parts := []string{"fs-v1", runtime.GOOS, snapshot.DefaultWrite.String()}
 	if snapshot.Err != nil {
@@ -98,6 +88,7 @@ type resourceCache struct {
 	mu       sync.Mutex
 	entries  map[cacheKey]*cacheEntry
 	closed   bool
+	done     chan struct{}
 	capacity int
 	idleTTL  time.Duration
 	now      func() time.Time
@@ -106,14 +97,18 @@ type resourceCache struct {
 func newResourceCache() *resourceCache {
 	return &resourceCache{
 		entries:  map[cacheKey]*cacheEntry{},
+		done:     make(chan struct{}),
 		capacity: resourceCacheCapacity,
 		idleTTL:  denyCoverCacheTTL,
 		now:      time.Now,
 	}
 }
 
-func (c *resourceCache) acquire(key cacheKey, factory func() (cacheResource, error)) (any, bool, error) {
+func (c *resourceCache) acquire(ctx context.Context, key cacheKey, factory func() (cacheResource, error)) (any, bool, error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		c.mu.Lock()
 		if c.closed {
 			c.mu.Unlock()
@@ -132,8 +127,14 @@ func (c *resourceCache) acquire(key cacheKey, factory func() (cacheResource, err
 			if entry.building != nil {
 				build := entry.building
 				c.mu.Unlock()
-				<-build.done
-				continue
+				select {
+				case <-build.done:
+					continue
+				case <-ctx.Done():
+					return nil, false, ctx.Err()
+				case <-c.done:
+					return nil, false, errClosed
+				}
 			}
 			if entry.err != nil {
 				err := entry.err
@@ -264,6 +265,7 @@ func (c *resourceCache) Close() error {
 		return nil
 	}
 	c.closed = true
+	close(c.done)
 	resources := make([]cacheResource, 0, len(c.entries))
 	for key, entry := range c.entries {
 		resources = append(resources, entry.resource)
@@ -281,13 +283,16 @@ func (c *resourceCache) Close() error {
 	return errors.Join(errs...)
 }
 
-func denyCoverAllCached(cache *resourceCache, patterns []string, logf func(string, ...any)) (targets []string, cached bool, err error) {
+func denyCoverAllCached(ctx context.Context, cache *resourceCache, patterns []string, logf func(string, ...any)) (targets []string, cached bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if cache == nil {
 		targets, err = denyCoverAll(patterns)
 		return targets, false, err
 	}
 	key := fsDenyCacheKey(patterns)
-	value, cached, err := cache.acquire(key, func() (cacheResource, error) {
+	value, cached, err := cache.acquire(ctx, key, func() (cacheResource, error) {
 		start := time.Now()
 		targets, err := denyCoverAll(patterns)
 		if logf != nil {

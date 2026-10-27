@@ -1,6 +1,7 @@
 package vbox
 
 import (
+	"context"
 	"net"
 	"sync"
 	"testing"
@@ -8,7 +9,6 @@ import (
 )
 
 func TestEgressConcurrentAcquireAndSnapshotIsolation(t *testing.T) {
-	cache := newResourceCache()
 	snapshot := NetRuleSet{Rules: []NetRule{{HostPort: "127.0.0.1:12345", Allow: true}}, Default: false}
 	const count = 8
 	leases := make([]*egressLease, count)
@@ -20,7 +20,7 @@ func TestEgressConcurrentAcquireAndSnapshotIsolation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			leases[i], errs[i] = acquireEgressEndpoint(cache, snapshot)
+			leases[i], errs[i] = acquireEgressEndpoint(t.Context(), snapshot)
 		}()
 	}
 	close(start)
@@ -29,77 +29,62 @@ func TestEgressConcurrentAcquireAndSnapshotIsolation(t *testing.T) {
 		if errs[i] != nil {
 			t.Fatal(errs[i])
 		}
-		if lease.endpoint != leases[0].endpoint {
-			t.Fatal("concurrent acquire created distinct endpoints")
+		if i > 0 && lease.endpoint == leases[0].endpoint {
+			t.Fatal("concurrent process acquires shared an endpoint")
+		}
+		if i > 0 && lease.endpoint.token == leases[0].endpoint.token {
+			t.Fatal("concurrent process acquires shared endpoint credentials")
 		}
 	}
 	snapshot.Rules[0].Allow = false
 	if !leases[0].endpoint.dialer.policy.Rules[0].Allow {
-		t.Fatal("caller mutation changed the cached policy snapshot")
+		t.Fatal("caller mutation changed the acquired policy snapshot")
 	}
 	for _, lease := range leases {
 		lease.release()
 	}
-	_ = cache.Close()
 }
 
-func TestEgressDeadListenerRebuilds(t *testing.T) {
-	cache := newResourceCache()
-	snapshot := NetRuleSet{Default: false}
-	lease, err := acquireEgressEndpoint(cache, snapshot)
-	if err != nil {
-		t.Fatal(err)
+func TestEgressAcquireHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	lease, err := acquireEgressEndpoint(ctx, NetRuleSet{Default: false})
+	if err != context.Canceled {
+		if lease != nil {
+			lease.release()
+		}
+		t.Fatalf("acquire error=%v, want context.Canceled", err)
 	}
-	old := lease.endpoint
-	oldToken := old.token
-	_ = old.httpListener.Close()
-	deadline := time.Now().Add(2 * time.Second)
-	for !old.dead() && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if !old.dead() {
-		t.Fatal("listener death was not reported")
-	}
-	lease.release()
-	rebuilt, err := acquireEgressEndpoint(cache, snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rebuilt.endpoint == old || rebuilt.endpoint.token == oldToken {
-		t.Fatal("dead endpoint was not rebuilt with a fresh token")
-	}
-	rebuilt.release()
-	_ = cache.Close()
 }
 
-func TestEgressBusyEndpointIsNotIdleEvicted(t *testing.T) {
-	cache := newResourceCache()
-	cache.idleTTL = 0
-	lease, err := acquireEgressEndpoint(cache, NetRuleSet{Default: false})
+func TestEgressTunnelLimitsArePerProcess(t *testing.T) {
+	first, err := acquireEgressEndpoint(t.Context(), NetRuleSet{Default: false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint := lease.endpoint
-	if !endpoint.acquireTunnel() {
-		t.Fatal("could not reserve tunnel")
+	defer first.release()
+	second, err := acquireEgressEndpoint(t.Context(), NetRuleSet{Default: false})
+	if err != nil {
+		t.Fatal(err)
 	}
-	lease.release()
-	cache.mu.Lock()
-	expired := cache.reapLocked()
-	cache.mu.Unlock()
-	closeCacheResources(expired)
-	if len(expired) != 0 {
-		t.Fatal("busy endpoint was idle-evicted")
+	defer second.release()
+
+	for i := 0; i < maxEgressTunnels; i++ {
+		if !first.endpoint.acquireTunnel() {
+			t.Fatalf("first endpoint tunnel %d was rejected", i)
+		}
 	}
-	endpoint.releaseTunnel()
-	cache.mu.Lock()
-	expired = cache.reapLocked()
-	cache.mu.Unlock()
-	closeCacheResources(expired)
-	if len(expired) != 1 {
-		t.Fatalf("idle endpoint eviction count=%d, want 1", len(expired))
+	if first.endpoint.acquireTunnel() {
+		first.endpoint.releaseTunnel()
+		t.Fatal("first endpoint accepted a tunnel above its limit")
 	}
-	_ = cache.Close()
+	if !second.endpoint.acquireTunnel() {
+		t.Fatal("first endpoint exhausted the second endpoint's tunnel quota")
+	}
+	second.endpoint.releaseTunnel()
+	for i := 0; i < maxEgressTunnels; i++ {
+		first.endpoint.releaseTunnel()
+	}
 }
 
 func TestEgressCloseInterruptsTunnel(t *testing.T) {

@@ -49,7 +49,7 @@ func planConfined(spec confineSpec) (launchPlan, error) {
 	var lease *egressLease
 	var err error
 	if !spec.netRules.Default {
-		lease, err = acquireEgressEndpoint(spec.resources, spec.netRules)
+		lease, err = acquireEgressEndpoint(spec.context(), spec.netRules)
 		if err != nil {
 			return launchPlan{}, err
 		}

@@ -667,7 +667,7 @@ func TestDenyCoverAllCached(t *testing.T) {
 	}
 	pats := []string{dir + "/**/*.probecache"}
 
-	targets, cached, err := denyCoverAllCached(cache, pats, nil)
+	targets, cached, err := denyCoverAllCached(t.Context(), cache, pats, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +686,7 @@ func TestDenyCoverAllCached(t *testing.T) {
 	if err := os.Remove(first); err != nil {
 		t.Fatal(err)
 	}
-	targets, cached, err = denyCoverAllCached(cache, pats, nil)
+	targets, cached, err = denyCoverAllCached(t.Context(), cache, pats, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +699,7 @@ func TestDenyCoverAllCached(t *testing.T) {
 
 	// TTL 过期：重算反映当前文件系统
 	cache.idleTTL = 0
-	targets, cached, err = denyCoverAllCached(cache, pats, nil)
+	targets, cached, err = denyCoverAllCached(t.Context(), cache, pats, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -712,7 +712,7 @@ func TestDenyCoverAllCached(t *testing.T) {
 
 	// 模式集不同：不命中（同一缓存槽直接替换）
 	other := []string{dir + "/**/*.probemiss"}
-	targets, cached, err = denyCoverAllCached(cache, other, nil)
+	targets, cached, err = denyCoverAllCached(t.Context(), cache, other, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

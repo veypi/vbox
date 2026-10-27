@@ -1,11 +1,23 @@
 package vbox
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+type observedContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *observedContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
 
 func TestResourceCacheSingleflightAndClose(t *testing.T) {
 	cache := newResourceCache()
@@ -28,7 +40,7 @@ func TestResourceCacheSingleflightAndClose(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			value, _, err := cache.acquire(key, factory)
+			value, _, err := cache.acquire(t.Context(), key, factory)
 			if err != nil {
 				t.Errorf("acquire: %v", err)
 				return
@@ -57,6 +69,105 @@ func TestResourceCacheSingleflightAndClose(t *testing.T) {
 	}
 }
 
+func TestResourceCacheAcquireCancelWhileBuilding(t *testing.T) {
+	cache := newResourceCache()
+	defer cache.Close()
+	key := newCacheKey("test", "cancel-wait")
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	ownerDone := make(chan error, 1)
+	go func() {
+		_, _, err := cache.acquire(t.Context(), key, func() (cacheResource, error) {
+			close(started)
+			<-unblock
+			return cacheResource{value: "shared"}, nil
+		})
+		cache.release(key)
+		ownerDone <- err
+	}()
+	<-started
+
+	base, cancel := context.WithCancel(t.Context())
+	ctx := &observedContext{Context: base, waiting: make(chan struct{})}
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, _, err := cache.acquire(ctx, key, func() (cacheResource, error) {
+			return cacheResource{value: "unexpected"}, nil
+		})
+		waiterDone <- err
+	}()
+	<-ctx.waiting // Done 只在 singleflight 的 select 中求值，证明 waiter 已到阻塞点。
+	cancel()
+	select {
+	case err := <-waiterDone:
+		if err != context.Canceled {
+			t.Fatalf("waiting acquire error=%v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting acquire did not observe cancellation")
+	}
+	close(unblock)
+	select {
+	case err := <-ownerDone:
+		if err != nil {
+			t.Fatalf("owner acquire: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("owner acquire did not finish")
+	}
+}
+
+func TestResourceCacheCloseWakesAcquire(t *testing.T) {
+	cache := newResourceCache()
+	key := newCacheKey("test", "close-wait")
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	ownerDone := make(chan error, 1)
+	var closed atomic.Int32
+	go func() {
+		_, _, err := cache.acquire(t.Context(), key, func() (cacheResource, error) {
+			close(started)
+			<-unblock
+			return cacheResource{value: "shared", close: func() error { closed.Add(1); return nil }}, nil
+		})
+		ownerDone <- err
+	}()
+	<-started
+
+	ctx := &observedContext{Context: t.Context(), waiting: make(chan struct{})}
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, _, err := cache.acquire(ctx, key, func() (cacheResource, error) {
+			return cacheResource{value: "unexpected"}, nil
+		})
+		waiterDone <- err
+	}()
+	<-ctx.waiting
+	if err := cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-waiterDone:
+		if err != errClosed {
+			t.Fatalf("waiting acquire error=%v, want errClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting acquire was not awakened by Close")
+	}
+	close(unblock)
+	select {
+	case err := <-ownerDone:
+		if err != errClosed {
+			t.Fatalf("owner acquire error=%v, want errClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("owner acquire did not finish")
+	}
+	if closed.Load() != 1 {
+		t.Fatalf("late factory resource close calls=%d, want 1", closed.Load())
+	}
+}
+
 func TestResourceCacheDeadResourceRebuild(t *testing.T) {
 	cache := newResourceCache()
 	key := newCacheKey("test", "dead")
@@ -69,12 +180,12 @@ func TestResourceCacheDeadResourceRebuild(t *testing.T) {
 			close: func() error { oldCloses.Add(1); return nil },
 		}, nil
 	}
-	first, _, err := cache.acquire(key, factory)
+	first, _, err := cache.acquire(t.Context(), key, factory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cache.release(key)
-	second, _, err := cache.acquire(key, factory)
+	second, _, err := cache.acquire(t.Context(), key, factory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +204,7 @@ func TestResourceCacheIdleExpiry(t *testing.T) {
 		return cacheResource{value: builds.Add(1)}, nil
 	}
 	for i := 0; i < 2; i++ {
-		if _, _, err := cache.acquire(key, factory); err != nil {
+		if _, _, err := cache.acquire(t.Context(), key, factory); err != nil {
 			t.Fatal(err)
 		}
 		cache.release(key)
@@ -106,24 +217,7 @@ func TestResourceCacheIdleExpiry(t *testing.T) {
 	}
 }
 
-func TestResourceCacheKeysPreserveSemantics(t *testing.T) {
-	net := NetRuleSet{Default: false, Rules: []NetRule{{HostPort: "example.com:443", Allow: true, Level: 1}}}
-	base := netSnapshotCacheKey(net, "")
-	if got := netSnapshotCacheKey(net, "http://127.0.0.1:7897"); got == base {
-		t.Fatal("upstream proxy missing from netKey")
-	}
-	net.Rules[0].Level = 2
-	if got := netSnapshotCacheKey(net, ""); got == base {
-		t.Fatal("level missing from netKey")
-	}
-	net.Rules[0].Level = 1
-	net.Rules = append(net.Rules, NetRule{HostPort: "other.example:443"})
-	ordered := netSnapshotCacheKey(net, "")
-	net.Rules[0], net.Rules[1] = net.Rules[1], net.Rules[0]
-	if got := netSnapshotCacheKey(net, ""); got == ordered {
-		t.Fatal("rule order missing from netKey")
-	}
-
+func TestResourceCacheFSKeysPreserveSemantics(t *testing.T) {
 	fs := FSRuleSet{Rules: []Rule{{Pattern: "/x", Effect: EffRW, Class: ClassTemp}}}
 	fsBase := fsSnapshotCacheKey(fs)
 	fs.Rules[0].Class = ClassBuiltin
@@ -144,7 +238,7 @@ func TestCloneNetRuleSetDoesNotAliasCaller(t *testing.T) {
 	clone := cloneNetRuleSet(original)
 	original.Rules[0].HostPort = "mutated.example:443"
 	if clone.Rules[0].HostPort != "example.com:443" {
-		t.Fatalf("snapshot aliases caller input: %+v", clone.Rules[0])
+		t.Fatalf("snapshot aliases caller input: %+v", clone)
 	}
 }
 
@@ -154,10 +248,10 @@ func TestResourceCacheDoesNotEvictActiveEntries(t *testing.T) {
 	factory := func() (cacheResource, error) { return cacheResource{value: true}, nil }
 	first := newCacheKey("test", "active-a")
 	second := newCacheKey("test", "active-b")
-	if _, _, err := cache.acquire(first, factory); err != nil {
+	if _, _, err := cache.acquire(t.Context(), first, factory); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := cache.acquire(second, factory); err != nil {
+	if _, _, err := cache.acquire(t.Context(), second, factory); err != nil {
 		t.Fatalf("active entry blocked another acquire: %v", err)
 	}
 	cache.release(first)
@@ -167,10 +261,10 @@ func TestResourceCacheDoesNotEvictActiveEntries(t *testing.T) {
 func TestDenyCoverAllCachedErrorsUseTTL(t *testing.T) {
 	cache := newResourceCache()
 	patterns := []string{"/*/**/x"}
-	if _, cached, err := denyCoverAllCached(cache, patterns, nil); err == nil || cached {
+	if _, cached, err := denyCoverAllCached(t.Context(), cache, patterns, nil); err == nil || cached {
 		t.Fatalf("first error: cached=%v err=%v", cached, err)
 	}
-	if _, cached, err := denyCoverAllCached(cache, patterns, nil); err == nil || !cached {
+	if _, cached, err := denyCoverAllCached(t.Context(), cache, patterns, nil); err == nil || !cached {
 		t.Fatalf("second error should hit the TTL cache: cached=%v err=%v", cached, err)
 	}
 }
@@ -179,7 +273,7 @@ func TestManagerCloseClosesCacheResources(t *testing.T) {
 	m := NewManager()
 	key := newCacheKey("test", "manager-close")
 	var closed atomic.Int32
-	if _, _, err := m.cache.acquire(key, func() (cacheResource, error) {
+	if _, _, err := m.cache.acquire(t.Context(), key, func() (cacheResource, error) {
 		return cacheResource{value: true, close: func() error { closed.Add(1); return nil }}, nil
 	}); err != nil {
 		t.Fatal(err)

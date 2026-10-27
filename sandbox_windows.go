@@ -35,6 +35,7 @@
 package vbox
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -501,7 +502,7 @@ func planConfined(spec confineSpec) (launchPlan, error) {
 	var tmpDir string
 	var grantD, tmpD time.Duration
 	// fs deny：稳定 SID + 持久拒绝 ACE（幂等 ensure；不按进程撤销）
-	denySid, err := ensureDenyACEs(deny, &spec.fsRules, writable, logf, spec.resources)
+	denySid, err := ensureDenyACEs(spec.context(), deny, &spec.fsRules, writable, logf, spec.resources)
 	if err != nil {
 		return launchPlan{}, err
 	}
@@ -830,7 +831,7 @@ func denyParallelPaths(paths []string, fn func(i int, path string) error) error 
 //
 // 返回 deny SID（无目标 = nil，此时无需放进 restricting list）与错误：
 // 可达对象加不上 ACE → fail-closed（命令不执行；已打上的 ACE 保留并落状态）。
-func ensureDenyACEs(patterns []string, rules *FSRuleSet, writable []string, logf func(string, ...any), cache *resourceCache) (*windows.SID, error) {
+func ensureDenyACEs(ctx context.Context, patterns []string, rules *FSRuleSet, writable []string, logf func(string, ...any), cache *resourceCache) (*windows.SID, error) {
 	if len(patterns) == 0 && rules == nil {
 		return nil, nil
 	}
@@ -838,7 +839,7 @@ func ensureDenyACEs(patterns []string, rules *FSRuleSet, writable []string, logf
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: deny sid: %w", err)
 	}
-	targets, cached, err := denyCoverAllCached(cache, patterns, logf)
+	targets, cached, err := denyCoverAllCached(ctx, cache, patterns, logf)
 	if err != nil {
 		return nil, err
 	}
