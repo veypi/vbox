@@ -2,6 +2,29 @@
 
 版本号见 [VERSION](VERSION)，遵循 SemVer：破坏性变更进位 minor。
 
+## 0.3.5 — 2026-10-28
+
+### 修复
+
+- **出站代理资源按进程隔离**：darwin deny 姿态下的内置出站 endpoint 原先按 netKey 在
+  `Manager` 内单飞复用（同一快照的多个 command 共用一套 listener、认证 token 与 tunnel
+  配额），且 net 快照的完整表参与缓存键。现改为**每次进程启动使用独立 endpoint**——
+  `acquireEgressEndpoint` 直接新建并绑定本次不可变快照，不进资源缓存；listener、凭证与
+  tunnel 配额均不跨进程共享，进程结束即回收。理由：共享 endpoint 会把一个进程的凭证与
+  连接额度暴露给另一个进程，而代理 token 本就不是同 UID 恶意进程之间的隔离边界（README
+  已声明该边界）。相应地 `netSnapshotCacheKey` 与 net 快照缓存条目删除，资源缓存只保留
+  FS deny 实例化（TTL 30s + 容量/空闲驱逐）。
+- **资源缓存 acquire 感知取消**：`resourceCache.acquire` 与 `denyCoverAllCached` 增加
+  `context.Context` 参数——构造期间与等待期间可被取消；`Close` 会唤醒所有等待者（此前
+  关闭后等待者可能一直挂着）。`Manager.Close` 语义同步收紧。
+
+### 文档
+
+- README 与 `docs/development/todo.md` 的出站 endpoint 语义改写：删去「按 netKey 单飞
+  复用、进程结束 release、30s 空闲宽限期」等已失效的描述，改为每进程独立；验收矩阵中
+  「相同 netKey 只创建一个 endpoint」「父命令退出后宽限期内后台子进程仍能通过代理」两条
+  一并移除。AGENTS.md 的代理契约段同步（`UpstreamProxy` 不再是 netKey 的一部分）。
+
 ## 0.3.4 — 2026-10-27
 
 ### 文档

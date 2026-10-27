@@ -32,35 +32,21 @@ Linux/Windows 选择性出站代理。
 
 ### 1.1 范围与缓存键
 
-只保留两类缓存：
+只保留一类缓存：
 
 1. deny 实例化结果（迁移现有 `denyCoverAllCached`）：TTL 30s，容量/生命周期跟随 Manager。
-2. net endpoint 注册表：按 netKey 复用不可变代理 endpoint。
 
-FS 与 Net 分别计算 key，FS 变化不得导致 Net endpoint 无谓重建。
+缓存键（deny 实例化）至少覆盖：
 
-netKey 至少覆盖：
-
-- `NetRuleSet.Default`；
-- 全部规则及原始顺序；
-- 每条规则的 `HostPort / Allow / Level`；
-- 后端类型与缓存格式版本；
-- 地址防护语义版本；
-- loopback 归一语义版本；
-- 显式上游代理配置。
-
-netKey 必须是代理实际执行的完整 net 表，不是 Seatbelt 的 loopback 投影，也不能只按
-open/deny 姿态缓存。fsKey 至少覆盖 `DefaultWrite`、完整有序 FS 规则及每行
-`Pattern / Effect / Level`、后端类型和缓存格式版本。`Class` 不进入执行或 key。
+- `DefaultWrite`、完整有序 FS 规则及每行
+  `Pattern / Effect / Level`、后端类型和缓存格式版本。`Class` 不进入执行或 key。
 
 key 使用确定性的长度前缀编码后哈希，建议 SHA-256；命中时仍比对完整规范 key。
-FS/Net 使用不同域标签，不能用有歧义的字符串拼接。
 
 ### 1.2 缓存的是产物，不是权限状态
 
 | 产物 | 缓存内容 | 生命周期 |
 |---|---|---|
-| Net endpoint | 深拷贝的不可变 Net 快照、HTTP/SOCKS listener、端口、认证 token、代理服务 | command 引用 + 活跃连接 + 空闲驱逐 |
 | FS deny 实例化 | deny 目标列表 | TTL + 容量驱逐 |
 | Windows ACE | 现有持久状态文件和对账机制 | 不作为普通内存缓存 |
 | command 私有数据 | argv、env、workdir、token、job、stdio、cleanup | 不缓存 |
@@ -68,22 +54,23 @@ FS/Net 使用不同域标签，不能用有歧义的字符串拼接。
 统一 acquire/release、同 key 单飞构造、引用计数、容量与空闲驱逐和 `Manager.Close`。
 不可变纯数据不需要 TTL；文件系统实例化结果需要新鲜度 TTL；listener/tunnel 需要显式关闭。
 TTL 只用于资源回收或宿主对象新鲜度，绝不用于判断权限是否变化。
-
 ### 1.3 endpoint 语义
 
-- 相同 netKey 的并发 acquire 只创建一个 endpoint，复用端口和 token。
-- 任意有效 net 规则、level 或顺序变化都得到新 netKey 和新 endpoint。
-- 旧 endpoint 继续绑定旧快照，服务仍在使用它的 command，但不接受新的 acquire。
-- 缓存中的 Net 快照必须深拷贝；调用方修改原始切片不得污染缓存。
-- listener 已死时 acquire 必须检测并重建，不能分发死端口。
-- command 退出时 release；detach 子进程可能仍存活，最后一个命令退出后保留可配置宽限期，默认建议 30s。
-- 容量建议 8–16 个 endpoint；只驱逐空闲项，全部活跃时新建或返回明确错误。
-- `Manager.Close` 关闭 listener、tunnel 和回收 goroutine。
-- `RunProcess` 所有错误路径都必须 release；尤其覆盖 plan 成功但 track/start 失败的路径。
+**出站代理 endpoint 每进程独立**（2026-10-27 实现调整）：listener、凭证与 tunnel 配额
+均不跨进程共享——每次进程启动使用自己的 endpoint，进程结束即回收（`acquireEgressEndpoint`
+直接新建，不进资源缓存）。原因：共享 endpoint 会把一个进程的凭证与连接额度暴露给另一个
+进程，而代理 token 本就不是同 UID 恶意进程之间的隔离边界。相应地，原「相同 netKey 的并发
+acquire 只创建一个 endpoint」等跨进程复用契约不再适用。
 
-当前按 per-netKey endpoint 实现。端口分配与策略快照保持解耦，便于以后评估 Manager 级
-单代理 + per-policy token，但本阶段不切换模型。实现位于 `resource_cache.go` 与
-`egress_endpoint.go`；缓存带 busy 回调，活跃请求/隧道不参与空闲驱逐。
+仍然成立的约束：
+
+- 每个 endpoint 绑定本次不可变 net 快照；调用方修改原始切片不得污染它。
+- 域名行只对解析结果为外网 IP 的连接生效；下游连接只使用已授权 IP。
+- listener 已死时必须重建，不能分发死端口。
+- `Manager.Close` 关闭 listener、tunnel 和回收 goroutine。
+- `RunProcess` 所有错误路径都必须回收；尤其覆盖 plan 成功但 track/start 失败的路径。
+
+实现位于 `resource_cache.go`（FS deny 缓存）与 `egress_endpoint.go`（每进程 endpoint）。
 
 ## 2. PR4a + PR4b：darwin 内建出站代理（已实现，待真实 Seatbelt 验收）
 
@@ -129,7 +116,7 @@ kernelForms 丢弃，但完整 proxyPolicy 不变。Reserved 诊断必须明确�
 
 - 每个 endpoint 使用随机 token；HTTP 用 `Proxy-Authorization: Basic`，SOCKS5 用用户名/密码。
 - token 建议 32 字节随机值，URL-safe 编码；不写日志，endpoint 重建时重新生成。
-- 同 netKey 后续 command 可以复用 endpoint/token，不同快照不得混用。
+- 同快照的后续 command 各自持有独立 endpoint/token，不同快照不得混用。
 - 同 UID 进程不是隔离边界：token 不防御能读取其他进程环境的同 UID 恶意进程；文档必须明确。
 
 ### 2.4 协议
@@ -165,7 +152,7 @@ kernelForms 丢弃，但完整 proxyPolicy 不变。Reserved 诊断必须明确�
   broadcast、cloud metadata、本机接口地址，以及 IPv4-mapped/6to4/NAT64 中携带的被拒地址。
 - 使用 `netip` + `net.InterfaceAddrs`，IPv4-mapped 解码后同时检查。
 - `localhost` / `.localhost` 已归为 loopback 类，显式 loopback/IP 行仍可放行本机服务。
-- 地址防护语义版本进入 netKey，名单升级必须使旧 endpoint 失效。
+- 地址防护语义变更必须使旧 endpoint 失效（endpoint 每进程独立，重启即重建）。
 
 ### 2.6 env 与上游代理
 
@@ -182,7 +169,7 @@ NO_PROXY / no_proxy
 - 清理继承和调用方的同名变量，注意大小写；`NO_PROXY` 合并而非整体覆盖，建议包含
   `127.0.0.1,localhost,::1`，让 loopback 直连按规则表处理。
 - token 位于代理 URL userinfo，日志与错误必须脱敏。
-- 显式实现 `Policy.Net.UpstreamProxy`，纳入 netKey；不得隐式继承宿主 ambient proxy。
+- 显式实现 `Policy.Net.UpstreamProxy`；不得隐式继承宿主 ambient proxy。
 - `JAVA_TOOL_OPTIONS`、`GIT_SSH_COMMAND`、`RSYNC_PROXY` 和 Node 专用开关不进入首个代理 PR。
 
 ### 2.7 已知限制
@@ -191,7 +178,7 @@ NO_PROXY / no_proxy
 - `ssh`、git over ssh、部分 JVM 和旧 Node 客户端可能无法使用代理。
 - 允许一个域名意味着允许该域名上的任意 TCP 服务，也可能允许其成为 relay。
 - TLS 不终止，代理只能按 host:port 判定。
-- per-netKey token 不提供同 UID 跨策略隔离。
+- per-endpoint token 不提供同 UID 跨策略隔离。
 - 代理只服务 deny 姿态；open 下的全量代理和选择性 deny 是另一项工作。
 
 ## 3. PR4c：最终预检、文档与实机验收
@@ -222,16 +209,15 @@ PR3 → PR4a + PR4b（同一安全验收单元）→ PR4c
 
 ### 缓存
 
-- 相同 netKey 并发 acquire 只创建一个 endpoint。
+- 相同快照的并发 acquire 各自建立独立 endpoint，不共享 listener 与 token。
 - 规则内容、level 或顺序变化得到新 key；仅 FS 改变时复用 Net endpoint。
 - 调用方修改原始 Rules 切片不污染缓存；旧 endpoint 不被新快照更新。
-- 活跃 command/tunnel 不被空闲驱逐；死 listener 能检测并重建。
-- 父命令退出后，宽限期内的后台子进程仍能通过代理。
+- 活跃 request/tunnel 不被空闲驱逐；死 listener 能检测并重建。
 - `Manager.Close` 后无 listener、goroutine、tunnel 泄漏；完整 key 比对防止错误碰撞命中。
 
 ### 代理
 
-- 相同快照的多个 command 安全复用端口，不同快照不混用权限。
+- 相同快照的多个 command 各自持有独立 endpoint（不共享端口与 token），不同快照不混用权限。
 - 代理启动失败时 command 未执行且 acquire 已回收。
 - 删除或覆盖客户端代理设置不能形成非 loopback 直连。
 - open 与 NoSandbox 行为完全不变。
@@ -259,7 +245,7 @@ PR3 → PR4a + PR4b（同一安全验收单元）→ PR4c
 ## 6. 已确定的实现选择与剩余风险
 
 - loopback 使用两个 listener（HTTP + SOCKS5）。
-- endpoint 按 per-netKey 缓存。
+- endpoint 按进程独立（每进程一份，不共享）。
 - 一期包含最小 HTTP absolute-form 和显式 `UpstreamProxy`。
 - 地址防护排除全部私网/ULA/CGNAT 等范围，内网目标需要显式 IP 行。
 - 同 UID token 边界作为已知限制文档化；需要更强隔离时必须使用独立 OS 用户或 broker。

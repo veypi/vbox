@@ -54,9 +54,10 @@ gofmt -l .
   and Seatbelt emission consume the same plan. Under darwin deny, non-loopback rows use
   the authenticated in-process HTTP/SOCKS5 endpoint with an immutable full net snapshot;
   open and NoSandbox do not start it. Proxy listener ports are Reserved transport rows,
-  not caller grants. Explicit `UpstreamProxy` is part of netKey; ambient proxy variables
+  not caller grants. Explicit `UpstreamProxy` selects the upstream; ambient proxy variables
   must never select an upstream. Proxy env is forced after caller Env, and DNS resolution
-  must authorize concrete IPs before any direct or upstream connection.
+  must authorize concrete IPs before any direct or upstream connection. The proxy endpoint is
+  per process: listeners, credentials and tunnel quotas are never shared across processes.
 - **Canonical pattern contract**: `Match` normalizes the path side only, so a rule pattern
   must already be canonical. `NewFSRuleSet` / `CompileFSRules` do that normalization; a
   hand-built `FSRuleSet` must not bypass it (on Windows a non-canonical `rw` row makes the

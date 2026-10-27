@@ -178,12 +178,13 @@ net 规则模式支持严格子域通配 `*.example.com`（不匹配裸域或 IP
   使用 `socks5h://`；`NO_PROXY / no_proxy` 合并并包含 `127.0.0.1,localhost,::1`，
   调用方 `Env` 不能覆盖内部 endpoint。
 - `NetRuleSet.UpstreamProxy` 可显式指定 `http://`、`socks5://` 或 `socks5h://` 上游；
-  该值进入 netKey，绝不隐式继承宿主 ambient proxy。
+  绝不隐式继承宿主 ambient proxy。
 - 域名先解析再按每个具体 IP 判定；内网、回环、link-local、metadata、本机接口等地址
   不接受域名行放行，只能由匹配的 IP/loopback 行放行。下游连接只使用已授权 IP，避免
   上游再次解析域名造成 DNS 重绑定。
-- endpoint 按完整 netKey 在 Manager 内单飞复用，进程结束 release；默认空闲宽限期
-  30s，活跃请求/隧道不被空闲驱逐，`Manager.Close` 关闭 listener、连接与 handler。
+- **出站 endpoint 每进程独立**（2026-10-27）：listener、认证 token 与 tunnel 配额均不跨进程共享，
+  每次进程启动使用自己的 endpoint（`acquireEgressEndpoint` 直接新建，不进资源缓存）；资源缓存只
+  负责 FS deny 实例化。进程结束即回收其 endpoint。
 
 代理 token 不是同 UID 恶意进程之间的隔离边界；能读取其他进程环境的同 UID 进程仍可能
 获得它。需要更强隔离时必须使用独立 OS 用户或独立 broker。
