@@ -105,11 +105,9 @@ allow := policy.Net.Match("api.example.com:443")
 
 ### 两个容易踩的点
 
-**优先级陷阱：被压住的行是安静的。** 如果更高优先级的 `rw:` 行已经覆盖了其他 `deny:` /
+**行序即语义：被压住的行是安静的。** 如果更高优先级的 `rw:` 行已经覆盖了其他 `deny:` /
 `ro:` 目标，后者永远轮不到求值，执行端会直接放行。高 level 行优先，同 level 前行优先。
-装配期用 `IneffectiveRows(rules)` 拿到「被更高优先级 `rw` 行完全覆盖」的行下标——
-判定保守（只报能静态证明的包含关系），编译本身不因死行失败。注入 `Manager.SetLogf` 时，
-执行路径也会打一条 `shadowed by a higher-priority rw row` 日志。
+表的顺序就是规则的语义，vbox 不判断也不报警这个顺序——覆盖与被覆盖都是调用方的配置结果。
 
 **规则表请用 `NewFSRuleSet` / `CompileFSRules` 构造，不要用结构体字面量。** 字面构造的
 `FSRuleSet` 必须自带 canonical 模式：`Match` 入口只归一化**路径**侧，模式用了别的拼写就会
@@ -212,7 +210,7 @@ Windows 侧为拒绝 ACE 的幂等对账保留一份状态文件（默认
   供协议管道与二进制命令使用；默认文本模式只刷新自己创建的包装器，不关闭调用方的 writer。
 - **`Workdir`**：只设 cwd，不授予目录权限。
 - **取消与期限**：全部由 `ctx` 承担；取消会终止整个进程树（Windows 走 Job Object）。
-- **日志**：`SetLogf` 注入沙箱/执行阶段计时日志（含上面那条死行提示）；不注入则全链静默。
+- **日志**：`SetLogf` 注入沙箱/执行阶段计时日志；不注入则全链静默。
 - **状态目录**：`SetStateDir(dir)` 指定持久状态目录（Windows deny ACE 对账状态文件；
   默认 `{UserConfigDir}/vbox/sandbox`）。
 

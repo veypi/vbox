@@ -41,6 +41,13 @@ gofmt -l .
   while concatenating and is ignored by matching and level assignment. Do not add "specificity"
   or implicit override layers. Cache and darwin-proxy implementation is present; only
   real-host acceptance and release follow-up remain in `docs/development/todo.md`.
+- **Table order is the caller's semantics, not vbox's to judge**: a `deny` / `ro` row that an
+  earlier `rw` row fully covers is a configuration result, not a defect — covering and being
+  covered are both intended outcomes of an ordered table. vbox must not report, warn about or
+  rewrite such rows (no shadowed-row log, no public dead-row API). The internal analysis that
+  keeps kernel-level enforcement aligned with the table order (a shadowed `deny` row must not
+  land in the Seatbelt profile, the Linux mount set or the Windows deny ACEs) stays internal
+  machinery.
 - **Fail-closed**: an unexpressible rule is rejected at compile time; a host with no usable
   sandbox backend returns an error and the command does **not** run. Never add a silent
   unsandboxed fallback, and never let an approval at the caller side relax enforcement here.
@@ -62,9 +69,6 @@ gofmt -l .
   must already be canonical. `NewFSRuleSet` / `CompileFSRules` do that normalization; a
   hand-built `FSRuleSet` must not bypass it (on Windows a non-canonical `rw` row makes the
   writable root look read-only and the child is denied write access to its own workspace).
-- **`IneffectiveRows` stays conservative**: report only rows a higher-priority `rw`
-  row provably covers (identical pattern, `/**` prefix, bare-path subtree); never report a case that
-  relies on guessing glob containment, and never fail compilation because of a dead row.
 - **Windows deny-ACE model**: deny/ro rows get a persistent explicit deny ACE; `rw` targets
   get none; the ACE is *not* revoked when the process exits (descendants may outlive the
   launcher) and reconciliation happens through the state file.
@@ -120,5 +124,5 @@ gofmt -l .
 
 ## Commits
 
-Short imperative subjects scoped to one change (e.g. `sandbox: dedupe shadowed deny rows`).
+Short imperative subjects scoped to one change (e.g. `sandbox: drop shadowed-row log`).
 Explain user-visible behavior and note any platform that was only build-verified.

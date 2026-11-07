@@ -142,10 +142,14 @@ func CompileFSRules(raws []string, class Class) ([]Rule, error) {
 	return out, nil
 }
 
-// IneffectiveRows 返回【永不生效】的行下标：一条更高优先级的 rw 行覆盖
+// ineffectiveRows 返回【永不生效】的行下标：一条更高优先级的 rw 行覆盖
 // deny/ro 行的全部匹配路径时，后者永远轮不到求值。优先级为高 level 在前，
-// 同 level 才比较原表序。最常见的踩法是把 deny 写在 rw 之后——执行端按优先级放行（Windows
-// 只留一句 "deny ACE skip rw-hole" 日志），使用者很难察觉自己的 deny 形同虚设。
+// 同 level 才比较原表序。
+//
+// 这不是对表序的评价——覆盖与被覆盖都是调用方的配置结果，vbox 不评判、不告警。
+// 它只服务于执行层：OS 沙箱按路径逐条落地规则，被压住的 deny 行若仍写进
+// Seatbelt profile / Linux 覆盖挂载 / Windows deny ACE，内核就会比表更严，与
+// 「前命中生效」矛盾。故 denyPatterns 跳过这些行，使内核视角与表一致。
 //
 // 判定保守（宁可漏报不误报），只在能静态确定包含关系时报告：
 //   - 两行模式相同；
@@ -153,9 +157,7 @@ func CompileFSRules(raws []string, class Class) ([]Rule, error) {
 //   - 外层无通配元字符 `* ?`（裸路径覆盖子树）：内层落在其子树下。
 //
 // 外层模式自身含通配元字符且非 /** 尾形态时不判定（包含关系不可静态确定）。
-// 编译不因这些行失败——整表仍合法，只是内层永不命中；调用方可在装配配置时
-// 用它提示或拒绝（见 README「规则表」）。
-func IneffectiveRows(rules []Rule) []int {
+func ineffectiveRows(rules []Rule) []int {
 	var out []int
 	for i, r := range rules {
 		if r.Effect == EffRW {

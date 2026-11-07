@@ -133,7 +133,7 @@ func (s confineSpec) writeRoots() []string {
 }
 
 func ineffectiveRuleSet(rules []Rule) map[int]bool {
-	rows := IneffectiveRows(rules)
+	rows := ineffectiveRows(rules)
 	if len(rows) == 0 {
 		return nil
 	}

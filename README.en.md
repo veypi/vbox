@@ -113,13 +113,11 @@ from it.
 
 ### Two rules that bite
 
-**Priority matters, and a shadowed row is silent.** If a higher-priority `rw:` row already
-covers a `deny:` / `ro:` target, that covered row can never match — the execution side simply
-allows it. Higher levels win first; earlier rows win within one level. Call
-`IneffectiveRows(rules)` at assembly time to get the indexes of rows that a higher-priority
-`rw` row fully covers (the check is conservative: it only reports cases it can prove statically,
-and it never fails compilation). With `Manager.SetLogf` set, the execution path also logs a
-`shadowed by a higher-priority rw row` line.
+**Row order is the semantics, and a shadowed row is silent.** If a higher-priority `rw:` row
+already covers a `deny:` / `ro:` target, that covered row can never match — the execution side
+simply allows it. Higher levels win first; earlier rows win within one level. vbox neither
+judges nor warns about that order: covering and being covered are both the caller's
+configuration result.
 
 **Build tables with `NewFSRuleSet` / `CompileFSRules`, not with struct literals.** A
 hand-built `FSRuleSet` must carry canonical patterns: `Match` normalizes the *path* side on
@@ -239,8 +237,8 @@ wider than the policy.
 - **`Workdir`**: sets the working directory only; it grants no permissions.
 - **Cancellation and deadlines**: entirely via `ctx`; cancelling kills the whole process
   tree (Job Object on Windows).
-- **Logging**: `SetLogf` receives sandbox/execution stage timings (and the shadowed-row
-  notice above); without it the whole path is silent.
+- **Logging**: `SetLogf` receives sandbox/execution stage timings; without it the whole path is
+  silent.
 - **State directory**: `SetStateDir(dir)` picks where persistent state lives (the Windows
   deny-ACE state file; default `{UserConfigDir}/vbox/sandbox`).
 

@@ -148,8 +148,8 @@ func TestIneffectiveRowsUnderstandsLevel(t *testing.T) {
 		{Pattern: "/later", Effect: EffDeny, Level: 1},
 		{Pattern: "/later", Effect: EffRW, Level: 1},
 	}
-	if got, want := IneffectiveRows(rules), []int{0, 5}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("IneffectiveRows=%v, want %v", got, want)
+	if got, want := ineffectiveRows(rules), []int{0, 5}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ineffectiveRows=%v, want %v", got, want)
 	}
 }
 

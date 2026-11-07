@@ -263,7 +263,7 @@ PR3 → PR4a + PR4b（同一安全验收单元）→ PR4c
 | 文件 | 作用 |
 |---|---|
 | `vbox.go` | `Rule.Level`、`Decision.Level`、FS 终局求值 |
-| `fsrule.go` | FS level 解析、编译、level-aware `IneffectiveRows` |
+| `fsrule.go` | FS level 解析、编译 |
 | `net.go` | 具体目标/规则模式解析、通配、loopback、net level 求值 |
 | `netplan.go` | `NetCaps`、`compileNetPlan`、kernel/proxy landings |
 | `sandbox.go` | 终局写根/deny 行、deny cache、Seatbelt、策略验证 |

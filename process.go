@@ -54,13 +54,6 @@ func (m *Manager) RunProcess(ctx context.Context, opts StartOptions, stdin io.Re
 		return 0, fmt.Errorf("exec: custom argv0 is not supported by this sandbox launcher")
 	}
 	if confined {
-		// deny/ro 行被更高优先级的 rw 行完全覆盖时永不生效；执行端只会
-		// 安静地放行——这里给配置作者留一条可寻的日志。
-		if logf != nil {
-			if shadowed := IneffectiveRows(opts.Policy.FS.Rules); len(shadowed) > 0 {
-				logf("sandbox: %d fs rule row(s) shadowed by a higher-priority rw row (never effective): %v", len(shadowed), shadowed)
-			}
-		}
 		var err error
 		spec := processSpec(opts, logf)
 		spec.ctx = ctx

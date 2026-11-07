@@ -2,6 +2,18 @@
 
 版本号见 [VERSION](VERSION)，遵循 SemVer：破坏性变更进位 minor。
 
+## 未发布
+
+### 破坏性变更
+
+- **移除导出 API `IneffectiveRows(rules []Rule) []int`，删除执行路径的 shadowed 日志**：
+  原先每启一个受限进程就打一条 `shadowed by a higher-priority rw row` 日志，把「用户写的
+  `rw` 行覆盖内建 `deny` 行」当成配置错误反复报警。按调用方的表序语义，表序即规则，
+  覆盖与被覆盖都是配置意图，平台不评判行序是否「合理」：日志删除，该分析降为内部实现
+  （`ineffectiveRows`），只用于让内核视角与表一致（被压住的 `deny` 行不写进 Seatbelt
+  profile / Linux 覆盖挂载 / Windows deny ACE）。`SetLogf` 之后只输出沙箱/执行阶段
+  计时日志。AGENTS.md、README（中/英）与 `docs/development/todo.md` 的行序说明同步改写。
+
 ## 0.3.5 — 2026-10-28
 
 ### 修复

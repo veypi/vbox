@@ -44,7 +44,8 @@ func TestExpandVarsHomeMatchesTilde(t *testing.T) {
 }
 
 // TestIneffectiveRows：first-wins 下被上方 rw 行完全覆盖的 deny/ro 行（死行）
-// 能被报出；同时不得误报活行（外层带通配、段边界不同、ro 在前等）。
+// 能被报出——执行层据此跳过它们，使内核视角与表一致；同时不得误报活行（外层
+// 带通配、段边界不同、ro 在前等）。
 func TestIneffectiveRows(t *testing.T) {
 	set := NewFSRuleSet([]Rule{
 		{Pattern: "/work", Effect: EffRW},                // 0
@@ -62,22 +63,22 @@ func TestIneffectiveRows(t *testing.T) {
 		{Pattern: "/c/inside", Effect: EffDeny},          // 12 活：仅 rw 覆盖算死行
 	}, EffDeny)
 
-	got := IneffectiveRows(set.Rules)
+	got := ineffectiveRows(set.Rules)
 	want := []int{1, 2, 8, 9}
 	if len(got) != len(want) {
-		t.Fatalf("IneffectiveRows = %v, want %v", got, want)
+		t.Fatalf("ineffectiveRows = %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("IneffectiveRows = %v, want %v", got, want)
+			t.Fatalf("ineffectiveRows = %v, want %v", got, want)
 		}
 	}
 
 	// 空表/无 rw 表不报。
-	if rows := IneffectiveRows(nil); len(rows) != 0 {
+	if rows := ineffectiveRows(nil); len(rows) != 0 {
 		t.Fatalf("nil table: %v", rows)
 	}
-	if rows := IneffectiveRows([]Rule{{Pattern: "/x", Effect: EffDeny}}); len(rows) != 0 {
+	if rows := ineffectiveRows([]Rule{{Pattern: "/x", Effect: EffDeny}}); len(rows) != 0 {
 		t.Fatalf("deny-only table: %v", rows)
 	}
 }
