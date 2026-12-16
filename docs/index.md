@@ -19,6 +19,7 @@
 | 文档 | 内容 | 何时读 |
 | --- | --- | --- |
 | [development/todo.md](development/todo.md) | 下一阶段设计与实现 TODO（实机验收、后续工作） | 评估未完成的计划时；不是现行契约 |
+| [development/benchmarks.md](development/benchmarks.md) | `bench/` 独立 module 的能力性能基准：能力维度、真机矩阵、报告与基线（P0/P1 与 egress/compare 已实现，版本基线待发版） | 运行、规划或实现性能基准时 |
 
 ## 约定
 

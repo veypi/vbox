@@ -11,6 +11,7 @@
 
 1. 在 Linux / Windows 实机复核规则核心与 FS/NET 后端；跨编译和 vet 不算行为验证。
 2. 后续发布前复核 CHANGELOG、版本号和三仓集成结果。
+3. 能力性能基准（`bench/` 独立 module）P0/P1 及 egress/compare 已实现并完成三平台 P1、darwin P2 实机验证；固定参考机版本基线待发版，见 [benchmarks.md](benchmarks.md)。
 
 darwin 已于 2026-10-27 在 mbp 的非嵌套沙箱环境完成：`go test ./...`、
 `go test -race ./...` 全绿，`TestRunProcessUsesForcedEgressProxy` 与
