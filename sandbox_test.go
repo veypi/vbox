@@ -848,9 +848,15 @@ func TestBwrapNetAndFsOpen(t *testing.T) {
 
 // sbplString 转义反斜杠与引号。
 func TestSbplString(t *testing.T) {
-	got := sbplString(`C:\a"b`)
+	const input = `C:\a"b`
+	got := sbplString(input)
 	if got != `"C:\\a\"b"` {
 		t.Fatalf("sbplString = %s", got)
+	}
+	var direct strings.Builder
+	writeSBPLString(&direct, input)
+	if direct.String() != got {
+		t.Fatalf("writeSBPLString = %s, want %s", direct.String(), got)
 	}
 }
 

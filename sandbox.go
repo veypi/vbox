@@ -681,72 +681,84 @@ func seatbeltArgs(spec confineSpec) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	forms := []string{
-		"(version 1)",
-		"(allow default)",
-		"(deny file-write*)",
-		`(allow file-write* (literal "/dev/null"))`,
+	rules := spec.fsRules.Rules
+	profileSize := 128
+	for _, form := range netForms {
+		profileSize += len(form) + 1
 	}
+	for i := range rules {
+		// 每行最多三个 form；128 是固定语法估值，转义或 glob 膨胀仍可继续增长。
+		profileSize += 3*len(rules[i].Pattern) + 128
+	}
+	var profile strings.Builder
+	profile.Grow(profileSize)
+	profile.WriteString("(version 1) (allow default) (deny file-write*) ")
+	profile.WriteString(`(allow file-write* (literal "/dev/null"))`)
 	if spec.fsRules.DefaultWrite == EffRW {
 		// fs_policy=open：写全放（表内 deny 行在后输出，继续生效）。
-		forms = append(forms, "(allow file-write*)")
+		profile.WriteString(" (allow file-write*)")
 	}
-	forms = append(forms, netForms...)
-	{
-		// level + 原表序 → SBPL 后命中胜：低 level 先输出，同 level 原表
-		// 后行先输出。AF_UNIX connect 不走 file-* 判定（实测 2026-09-05）。
-		type indexedRule struct {
-			rule  Rule
-			index int
+	for _, form := range netForms {
+		profile.WriteByte(' ')
+		profile.WriteString(form)
+	}
+	// level + 原表序 → SBPL 后命中胜：低 level 先输出，同 level 原表
+	// 后行先输出。AF_UNIX connect 不走 file-* 判定（实测 2026-09-05）。
+	order := make([]int, len(rules))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(i, j int) bool {
+		left, right := &rules[order[i]], &rules[order[j]]
+		if left.Level != right.Level {
+			return left.Level < right.Level
 		}
-		rows := make([]indexedRule, len(spec.fsRules.Rules))
-		for i, r := range spec.fsRules.Rules {
-			rows[i] = indexedRule{rule: r, index: i}
+		return order[i] > order[j]
+	})
+	for _, index := range order {
+		r := &rules[index]
+		if r.Pattern == "" {
+			continue
 		}
-		sort.Slice(rows, func(i, j int) bool {
-			if rows[i].rule.Level != rows[j].rule.Level {
-				return rows[i].rule.Level < rows[j].rule.Level
-			}
-			return rows[i].index > rows[j].index
-		})
-		for _, row := range rows {
-			r := row.rule
-			if r.Pattern == "" {
-				continue
-			}
-			filter := sbplFilter(r.Pattern)
-			switch r.Effect {
-			case EffDeny:
-				forms = append(forms,
-					"(deny file-read* "+filter+")",
-					"(deny file-write* "+filter+")",
-					"(deny network-outbound (remote unix "+filter+"))")
-			case EffRO:
-				// ro = 写拒读放：写拒必须显式下沉——否则可写根内的宽写放行（后
-				// 输出、后命中）会把 ro 洞盖掉（2026-10-01 探针实测：仅 allow
-				// file-read* 时，可写根内 ro 路径的写照常放行）。
-				forms = append(forms,
-					"(allow file-read* "+filter+")",
-					"(deny file-write* "+filter+")",
-					"(allow network-outbound (remote unix "+filter+"))")
-			case EffRW:
-				forms = append(forms,
-					"(allow file-read* "+filter+")",
-					"(allow network-outbound (remote unix "+filter+"))",
-					"(allow file-write* "+filter+")")
-			}
+		switch r.Effect {
+		case EffDeny:
+			writeSeatbeltForm(&profile, "(deny file-read* ", r.Pattern, ")")
+			writeSeatbeltForm(&profile, "(deny file-write* ", r.Pattern, ")")
+			writeSeatbeltForm(&profile, "(deny network-outbound (remote unix ", r.Pattern, "))")
+		case EffRO:
+			// ro = 写拒读放：写拒必须显式下沉——否则可写根内的宽写放行（后
+			// 输出、后命中）会把 ro 洞盖掉（2026-10-01 探针实测：仅 allow
+			// file-read* 时，可写根内 ro 路径的写照常放行）。
+			writeSeatbeltForm(&profile, "(allow file-read* ", r.Pattern, ")")
+			writeSeatbeltForm(&profile, "(deny file-write* ", r.Pattern, ")")
+			writeSeatbeltForm(&profile, "(allow network-outbound (remote unix ", r.Pattern, "))")
+		case EffRW:
+			writeSeatbeltForm(&profile, "(allow file-read* ", r.Pattern, ")")
+			writeSeatbeltForm(&profile, "(allow network-outbound (remote unix ", r.Pattern, "))")
+			writeSeatbeltForm(&profile, "(allow file-write* ", r.Pattern, ")")
 		}
 	}
-	return append([]string{macosSeatbeltExecutable, "-p", stringsJoin(forms), "--"}, spec.argv...), nil
+	return append([]string{macosSeatbeltExecutable, "-p", profile.String(), "--"}, spec.argv...), nil
 }
 
-// sbplFilter 把 vbox 规则模式转为 SBPL 过滤形：裸模式（无 *?）= subpath 字面
-// （语义 ≡ 自身+子树，与 vbox matcher 裸路径口径一致）；glob = regex。
-func sbplFilter(pat string) string {
+func writeSeatbeltForm(profile *strings.Builder, prefix, pattern, suffix string) {
+	profile.WriteByte(' ')
+	profile.WriteString(prefix)
+	writeSBPLFilter(profile, pattern)
+	profile.WriteString(suffix)
+}
+
+// writeSBPLFilter 把 vbox 规则模式直接写为 SBPL 过滤形：裸模式（无 *?）=
+// subpath 字面（语义 ≡ 自身+子树，与 vbox matcher 裸路径口径一致）；glob = regex。
+func writeSBPLFilter(profile *strings.Builder, pat string) {
 	if strings.ContainsAny(pat, "*?") {
-		return "(regex " + sbplString(globToSBPLRegex(pat)) + ")"
+		profile.WriteString("(regex ")
+		writeSBPLString(profile, globToSBPLRegex(pat))
+	} else {
+		profile.WriteString("(subpath ")
+		writeSBPLString(profile, pat)
 	}
-	return "(subpath " + sbplString(pat) + ")"
+	profile.WriteByte(')')
 }
 
 // seatbeltNetForms 与 CheckNetPolicy 共用 compileNetPlan；这里只负责把
@@ -793,10 +805,6 @@ func seatbeltEntryForms(e Entry, verb string) []string {
 func isLoopbackHost(h string) bool {
 	h = CanonicalNetHost(h)
 	return h == "localhost" || h == "*.localhost"
-}
-
-func stringsJoin(forms []string) string {
-	return strings.Join(forms, " ")
 }
 
 // grantRootSIDs 逐根独立授权：任一目录授不上只降级该根（该根在沙箱内只读），
@@ -873,6 +881,22 @@ func existingDirs(dirs ...string) []string {
 // sbplString 转义一个路径为 SBPL 字符串字面量。
 func sbplString(p string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(p, `\`, `\\`), `"`, `\"`) + `"`
+}
+
+func writeSBPLString(profile *strings.Builder, p string) {
+	profile.WriteByte('"')
+	for {
+		i := strings.IndexAny(p, `\"`)
+		if i < 0 {
+			profile.WriteString(p)
+			break
+		}
+		profile.WriteString(p[:i])
+		profile.WriteByte('\\')
+		profile.WriteByte(p[i])
+		p = p[i+1:]
+	}
+	profile.WriteByte('"')
 }
 
 // globToSBPLRegex 把 fsauth glob 模式（matchPattern 语义）转 SBPL POSIX ERE

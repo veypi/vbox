@@ -4,6 +4,12 @@
 
 ## 未发布
 
+### 性能
+
+- **Seatbelt 规则渲染降低分配**：SBPL profile 改为单次 Builder 直写并预分配，规则排序
+  只移动索引；消除逐行 filter/form 中间字符串与完整 Rule 拷贝，保持 level、原表序和
+  转义语义不变。新增 10/500 行渲染微基准；500 行渲染分配由 2520 次降至 10 次。
+
 ### 破坏性变更
 
 - **进程 API 全面对齐 `os/exec.Cmd`**：新增 `Command` / `CommandContext` 与

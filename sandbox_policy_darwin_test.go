@@ -2,6 +2,7 @@ package vbox
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os/exec"
 	"strings"
@@ -83,6 +84,33 @@ func TestSeatbeltOpenWithDeny(t *testing.T) {
 	}
 	if !strings.Contains(profile, "(deny file-write*") {
 		t.Fatalf("fsOpen 下 deny 行仍须生效：\n%s", profile)
+	}
+}
+
+func BenchmarkSeatbeltArgs(b *testing.B) {
+	for _, rows := range []int{10, 500} {
+		b.Run(fmt.Sprintf("rows_%d", rows), func(b *testing.B) {
+			rules := make([]Rule, rows)
+			for i := range rules {
+				rules[i] = Rule{Pattern: "/tmp/vbox/seatbelt", Effect: EffRW}
+			}
+			spec := confineSpec{
+				argv:     []string{"/bin/echo", "hi"},
+				fsRules:  FSRuleSet{Rules: rules, DefaultWrite: EffDeny},
+				netRules: NetRuleSet{Default: true},
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				argv, err := seatbeltArgs(spec)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(argv) != len(spec.argv)+4 {
+					b.Fatalf("argv length=%d", len(argv))
+				}
+			}
+		})
 	}
 }
 
