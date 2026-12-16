@@ -3,7 +3,6 @@
 package vbox
 
 import (
-	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -16,16 +15,13 @@ import (
 // 子进程分配控制台窗口（输出本就重定向到日志文件，无影响），HideWindow 双保险。
 // 0x08000000 = CREATE_NO_WINDOW（stdlib syscall 不导出该常量，用字面量避免引入依赖）。
 func SetSysProcAttr(cmd *exec.Cmd) {
+	if cmd.SysProcAttr != nil {
+		return
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: 0x08000000,
 	}
-}
-
-// newOutputWriter Windows 上经逐行转码（UTF-8 直写 / GBK 解码）后落盘，
-// 解决中文系统 cmd/PowerShell 输出乱码（见 output.go 注释）。
-func newOutputWriter(w io.Writer) io.Writer {
-	return &windowsOutputWriter{w: w}
 }
 
 // killProc 终止一次运行（Windows 用 TerminateProcess 进程树）。

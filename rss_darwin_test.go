@@ -4,7 +4,6 @@ package vbox
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"strings"
 	"syscall"
@@ -42,20 +41,20 @@ func TestRssLimitBytes(t *testing.T) {
 	}
 }
 
-// 集成：正常进程（分配 ~200MB，远低于上限）经沙箱 RunProcess 不被 RSS 监控
+// 集成：正常进程（分配 ~200MB，远低于上限）经沙箱 Command 不被 RSS 监控
 // 误杀，exit 0 且输出正确。嵌套沙箱环境（无后端 fail-closed）skip。
 func TestMonitorDoesNotKillNormalProcess(t *testing.T) {
 	m := NewManager()
 	var out bytes.Buffer
-	code, err := m.RunProcess(context.Background(), StartOptions{Exec: []string{"python3", "-c", "import time; x=bytearray(200*1024*1024); time.sleep(0.2); print(len(x))"}, Policy: Policy{FS: FSRuleSet{DefaultWrite: EffRW}, Net: NetRuleSet{Default: true}}}, nil, &out, &out)
-	if err != nil {
+	cmd := m.Command("python3", "-c", "import time; x=bytearray(200*1024*1024); time.sleep(0.2); print(len(x))")
+	cmd.Policy = Policy{FS: FSRuleSet{DefaultWrite: EffRW}, Net: NetRuleSet{Default: true}}
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
 		if strings.Contains(err.Error(), "no sandbox backend") {
 			t.Skipf("nested sandbox unavailable: %v", err)
 		}
 		t.Fatalf("run: %v", err)
-	}
-	if code != 0 {
-		t.Fatalf("exit = %d, want 0 (should not be killed): %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "209715200") {
 		t.Fatalf("output missing alloc size: %q", out.String())

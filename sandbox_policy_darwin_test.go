@@ -104,12 +104,18 @@ func TestSeatbeltNetworkRulePriority(t *testing.T) {
 		allow bool
 	}{{[]NetRule{allow, deny}, true}, {[]NetRule{deny, allow}, false}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		code, err := NewManager().RunProcess(ctx, StartOptions{Exec: []string{nc, "-z", "-G", "1", "127.0.0.1", port}, Policy: Policy{Net: NetRuleSet{Rules: tc.rules}}}, nil, nil, nil)
+		cmd := NewManager().CommandContext(ctx, nc, "-z", "-G", "1", "127.0.0.1", port)
+		cmd.Policy = Policy{Net: NetRuleSet{Rules: tc.rules}}
+		err := cmd.Run()
 		cancel()
 		if err != nil && strings.Contains(err.Error(), "no sandbox backend") {
 			t.Skip(err)
 		}
-		if err != nil || (code == 0) != tc.allow {
+		code := -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
+		}
+		if (code == 0) != tc.allow {
 			t.Fatalf("rules=%+v: exit=%d err=%v, want allowed=%v", tc.rules, code, err, tc.allow)
 		}
 	}

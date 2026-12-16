@@ -150,7 +150,7 @@ func TestInvalidPolicyRejectedAtLaunch(t *testing.T) {
 		{Net: NetRuleSet{Rules: []NetRule{{HostPort: "bad host"}}}},
 		{FS: FSRuleSet{Rules: []Rule{{Pattern: ""}}}},
 	} {
-		if err := validateProcessPolicy(processSpec(StartOptions{Policy: pol}, nil), "darwin"); err == nil {
+		if err := validateProcessPolicy(confineSpec{fsRules: pol.FS, netRules: pol.Net}, "darwin"); err == nil {
 			t.Fatal("invalid policy accepted")
 		}
 	}

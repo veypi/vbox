@@ -2,17 +2,11 @@
 
 package vbox
 
-import (
-	"io"
-	"os/exec"
-)
+import "os/exec"
 
 // 本平台（既不是 windows 也不是 unix）没有进程组/信号语义：这里只提供编译期
 // 需要的空实现，让包能编过；实际启动进程时由引擎层报错（fail-closed，不静默
 // 降级成"不沙箱"）。支持的平台见 README「平台支持」。
-
-// newOutputWriter 原样直写。
-func newOutputWriter(w io.Writer) io.Writer { return w }
 
 // SetSysProcAttr 无平台子进程属性可设（no-op）。
 func SetSysProcAttr(cmd *exec.Cmd) {}

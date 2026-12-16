@@ -3,18 +3,18 @@
 package vbox
 
 import (
-	"io"
 	"os/exec"
 	"syscall"
 	"time"
 )
 
-// newOutputWriter 非 Windows 平台原样直写（子进程输出本就是 UTF-8）。
-func newOutputWriter(w io.Writer) io.Writer { return w }
-
-// SetSysProcAttr 设置子进程属性：独立进程组（killEntry 按进程组终止）。
+// SetSysProcAttr preserves caller attributes and adds an independent process
+// group so cancellation can terminate the whole tree.
 func SetSysProcAttr(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
 }
 
 // applyToken 无令牌注入（非 windows 平台恒 0，no-op）。

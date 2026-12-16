@@ -84,22 +84,38 @@ func closeManager(b *testing.B, manager *vbox.Manager) {
 	}
 }
 
-func runTrivial(manager *vbox.Manager, argv []string, root string, policy vbox.Policy, noSandbox bool) (int, error) {
+func runTrivial(manager *vbox.Manager, argv []string, root string, policy vbox.Policy, native bool) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	options := vbox.StartOptions{
-		Workdir:   root,
-		Exec:      argv,
-		Policy:    policy,
-		NoSandbox: noSandbox,
-		RawOutput: true,
-	}
 	var stderr strings.Builder
-	code, err := manager.RunProcess(ctx, options, nil, nil, &stderr)
+	if native {
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir = root
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		code := processExitCode(cmd.ProcessState)
+		if err != nil {
+			return code, fmt.Errorf("%w (stderr=%s)", err, strings.TrimSpace(stderr.String()))
+		}
+		return code, nil
+	}
+	cmd := manager.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = root
+	cmd.Policy = policy
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := processExitCode(cmd.ProcessState)
 	if err != nil {
 		return code, fmt.Errorf("%w (stderr=%s)", err, strings.TrimSpace(stderr.String()))
 	}
 	return code, nil
+}
+
+func processExitCode(state *os.ProcessState) int {
+	if state == nil {
+		return -1
+	}
+	return state.ExitCode()
 }
 
 func skipWithoutBackend(b *testing.B, err error) {

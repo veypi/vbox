@@ -236,17 +236,19 @@ func updateBackend(environment *bench.Environment, c bench.Case, ran, skipped bo
 		return
 	}
 	confined := false
-	noSandbox := false
+	baseline := ""
 	switch c.Name {
-	case "nosandbox", "pipeline_nosandbox", "cancel_nosandbox", "output_raw_windows", "output_text_windows":
-		noSandbox = true
+	case "native", "pipeline_native", "cancel_native":
+		baseline = "native-baseline"
+	case "pipeline_nosandbox":
+		baseline = "nosandbox-baseline"
 	case "confined_warm_rows_10", "confined_warm_rows_500", "confined_warm_deny", "confined_cold_deny", "backend_cold", "pipeline_confined", "cancel_confined":
 		confined = true
 	default:
 		return
 	}
-	if noSandbox && environment.Backend == "not-exercised" {
-		environment.Backend = "nosandbox-baseline"
+	if baseline != "" && environment.Backend == "not-exercised" {
+		environment.Backend = baseline
 	}
 	if !confined {
 		return
@@ -263,7 +265,7 @@ func updateBackend(environment *bench.Environment, c bench.Case, ran, skipped bo
 		}
 		return
 	}
-	if skipped && (environment.Backend == "not-exercised" || environment.Backend == "nosandbox-baseline") {
+	if skipped && (environment.Backend == "not-exercised" || environment.Backend == "nosandbox-baseline" || environment.Backend == "native-baseline") {
 		environment.Backend = "unavailable"
 	}
 }

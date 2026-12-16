@@ -5,15 +5,10 @@ import (
 	"strings"
 )
 
-// processEnv 是两个进程入口共用的环境装配：先清洗继承环境，再应用
-// 平台环境、调用方显式覆盖，最后应用沙箱强制变量。显式传入的凭据不属于
-// 隐式继承的秘密；forced 是安全边界，调用方不能覆盖。os/exec 负责同名键
-// 去重（后值优先，也处理 Windows 的大小写）。
-func processEnv(env, platform, explicit []string, confined bool, forced []string) []string {
-	if confined {
-		env = ScrubEnv(env)
-	}
-	env = append(append(env, platform...), explicit...)
+// processEnv applies forced sandbox variables last. The caller has already
+// ordered inherited, platform and explicit values; os/exec performs final key
+// deduplication, including Windows case folding.
+func processEnv(env, forced []string) []string {
 	if len(forced) == 0 {
 		return env
 	}

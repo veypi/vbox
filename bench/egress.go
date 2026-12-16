@@ -137,24 +137,25 @@ func egressBenchmark(config egressConfig) func(*testing.B) {
 		}
 		manager := newIsolatedManager(b, root)
 		defer closeManager(b, manager)
-		options := processOptions(root, policy, true, config.mode, true)
-		options.Env = append(options.Env,
+		env := append(helperEnv(config.mode),
 			egressTargetEnv+"="+target,
 			egressRoundsEnv+"="+strconv.Itoa(max(config.rounds, 1)),
 		)
 		if config.denied {
-			options.Env = append(options.Env, egressExpectEnv+"=denied")
+			env = append(env, egressExpectEnv+"=denied")
 		}
 		run := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			code, err := manager.RunProcess(ctx, options, nil, nil, nil)
+			argv := helperArgv()
+			cmd := manager.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Dir = root
+			cmd.Env = env
+			cmd.Policy = policy
+			err := cmd.Run()
 			skipWithoutBackend(b, err)
 			if err != nil {
 				b.Fatalf("egress: %v", err)
-			}
-			if code != 0 {
-				b.Fatalf("egress helper exit=%d", code)
 			}
 		}
 		run()

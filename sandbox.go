@@ -92,10 +92,6 @@ type confineSpec struct {
 	egress    *egressLease
 }
 
-func processSpec(opts StartOptions, logf func(string, ...any)) confineSpec {
-	return confineSpec{workdir: opts.Workdir, argv: opts.Exec, fsRules: opts.Policy.FS, netRules: opts.Policy.Net, logf: logf}
-}
-
 func (s confineSpec) context() context.Context {
 	if s.ctx != nil {
 		return s.ctx

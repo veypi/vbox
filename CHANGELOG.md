@@ -2,6 +2,23 @@
 
 版本号见 [VERSION](VERSION)，遵循 SemVer：破坏性变更进位 minor。
 
+## 未发布
+
+### 破坏性变更
+
+- **进程 API 全面对齐 `os/exec.Cmd`**：新增 `Command` / `CommandContext` 与
+  `Manager.Command` / `Manager.CommandContext`，直接暴露 `Path/Args/Dir/Env`、stdio、
+  `Cancel/WaitDelay` 等标准字段，支持 `Start/Wait/Run`、`Output/CombinedOutput` 和 stdio
+  Pipe；删除 `StartOptions` 与 `Manager.RunProcess`。非零退出改为 `*exec.ExitError`，
+  不再返回 `(code, nil)`，context 取消也不再强制改写为 `context.Canceled`。
+- **环境与输出语义收口**：`Env` 使用原生 nil/non-nil 语义（confined 的 nil 继承会清洗，
+  非 nil 为完整环境）；删除 `ReplaceEnv`、`RawOutput`，stdio 永远保留原始字节和 writer
+  错误，Windows 文本转码移出本库。`Workdir` 改为 `Dir`，`Argv0` 改为 `Args[0]`；Unix
+  沙箱仍对不支持自定义 argv0 的启动器明确报错。`NoSandbox` 继续作为独立逃生口。
+- **基准改为原生对照**：launch 基线从 vbox NoSandbox 改为 `exec.CommandContext`，process
+  增加 native / NoSandbox / confined 原始字节管道与 native / confined 取消对照；删除
+  Windows RawOutput/text 指标。根模块不再依赖 `golang.org/x/text`。
+
 ## 0.4.0 — 2026-11-12
 
 ### 破坏性变更

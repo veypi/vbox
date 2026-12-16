@@ -2,7 +2,6 @@ package vbox
 
 import (
 	"bytes"
-	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -38,20 +37,20 @@ func TestUnsupportedProcessPolicyRejected(t *testing.T) {
 	}
 }
 
-// Manager.NoSandbox 全局免沙箱：置 true 后 RunProcess 跳过沙箱包装（与
-// StartOptions.NoSandbox 同效）——无沙箱后端的环境亦正常执行。
+// Manager.NoSandbox 全局免沙箱：置 true 后 Command 跳过沙箱包装（与
+// Cmd.NoSandbox 同效）——无沙箱后端的环境亦正常执行。
 func TestManagerNoSandboxGlobal(t *testing.T) {
 	m := NewManager()
 	m.SetNoSandbox(true)
 	var out bytes.Buffer
-	code, err := m.RunProcess(context.Background(), StartOptions{
-		Exec: []string{requirePOSIXShell(t), "-c", "echo hi"},
-	}, nil, &out, &out)
-	if err != nil {
+	cmd := m.Command(requirePOSIXShell(t), "-c", "echo hi")
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
 		t.Fatalf("run with global NoSandbox: %v", err)
 	}
-	if code != 0 || !strings.Contains(out.String(), "hi") {
-		t.Fatalf("code = %d, out = %q, want exit 0 with hi", code, out.String())
+	if !strings.Contains(out.String(), "hi") {
+		t.Fatalf("out = %q, want hi", out.String())
 	}
 }
 
@@ -60,12 +59,16 @@ func TestManagerNoSandboxGlobal(t *testing.T) {
 func TestUnconfinedIgnoresPolicy(t *testing.T) {
 	m := NewManager()
 	var out bytes.Buffer
-	code, err := m.RunProcess(context.Background(), StartOptions{NoSandbox: true, Exec: []string{requirePOSIXShell(t), "-c", "echo hi"}, Policy: Policy{FS: FSRuleSet{Rules: []Rule{{Pattern: "/private/**", Effect: EffDeny}}}, Net: NetRuleSet{}}}, nil, &out, &out)
-	if err != nil {
+	cmd := m.Command(requirePOSIXShell(t), "-c", "echo hi")
+	cmd.NoSandbox = true
+	cmd.Policy = Policy{FS: FSRuleSet{Rules: []Rule{{Pattern: "/private/**", Effect: EffDeny}}}, Net: NetRuleSet{}}
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
 		t.Fatalf("run with nosandbox under restricted policy: %v", err)
 	}
-	if code != 0 || !strings.Contains(out.String(), "hi") {
-		t.Fatalf("code = %d, out = %q, want exit 0 with hi", code, out.String())
+	if !strings.Contains(out.String(), "hi") {
+		t.Fatalf("out = %q, want hi", out.String())
 	}
 }
 

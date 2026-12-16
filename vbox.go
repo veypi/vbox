@@ -10,7 +10,7 @@
 //   - 判定：纯函数匹配（MatchPath / Match / MatchNoFollow / NetRuleSet.Resolve），
 //     不访问宿主文件系统，也不读配置。
 //   - 落地：把编译好的快照交给内核机制执行；当前平台无法表达的规则在启动前拒绝
-//     （fail-closed），绝不静默降级为裸跑。RunProcess 是唯一进程入口。
+//     （fail-closed），绝不静默降级为裸跑。Command/CommandContext 负责进程启动。
 //
 // 配置解析、默认规则源、会话授权、grant 生命周期与审批策略都属调用方（宿主集成层）；
 // vbox 每次调用接收一份编译好的快照，不维护授权状态。Windows 侧仅为拒绝 ACE 的

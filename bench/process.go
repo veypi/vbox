@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -22,43 +22,52 @@ type processResult struct {
 
 func processCases() []Case {
 	return []Case{
-		{Group: "process", Name: "pipeline_nosandbox", Noise: Noisy, BenchTime: "5x", Fn: pipelineBenchmark(false, true, false)},
-		{Group: "process", Name: "pipeline_confined", Noise: Noisy, BenchTime: "5x", Fn: pipelineBenchmark(true, true, false)},
-		{Group: "process", Name: "output_raw_windows", Noise: Noisy, BenchTime: "5x", Requires: []string{"windows-output"}, Fn: pipelineBenchmark(false, true, true)},
-		{Group: "process", Name: "output_text_windows", Noise: Noisy, BenchTime: "5x", Requires: []string{"windows-output"}, Fn: pipelineBenchmark(false, false, true)},
-		{Group: "process", Name: "cancel_nosandbox", Noise: Noisy, BenchTime: "20x", Fn: cancelBenchmark(false)},
-		{Group: "process", Name: "cancel_confined", Noise: Noisy, BenchTime: "20x", Fn: cancelBenchmark(true)},
+		{Group: "process", Name: "pipeline_native", Noise: Noisy, BenchTime: "5x", Fn: pipelineBenchmark(true, false)},
+		{Group: "process", Name: "pipeline_nosandbox", Noise: Noisy, BenchTime: "5x", Fn: pipelineBenchmark(false, false)},
+		{Group: "process", Name: "pipeline_confined", Noise: Noisy, BenchTime: "5x", Fn: pipelineBenchmark(false, true)},
+		{Group: "process", Name: "cancel_native", Noise: Noisy, BenchTime: "20x", Fn: cancelBenchmark(true, false)},
+		{Group: "process", Name: "cancel_confined", Noise: Noisy, BenchTime: "20x", Fn: cancelBenchmark(false, true)},
 		{Group: "process", Name: "scrub_env_1000", Noise: Stable, Fn: scrubEnvBenchmark(1000)},
 	}
 }
 
-func processOptions(root string, policy vbox.Policy, confined bool, mode string, raw bool) vbox.StartOptions {
-	return vbox.StartOptions{
-		Workdir:   root,
-		Exec:      helperArgv(),
-		Env:       helperEnv(mode),
-		Policy:    policy,
-		NoSandbox: !confined,
-		RawOutput: raw,
+func runProcess(ctx context.Context, manager *vbox.Manager, root string, policy vbox.Policy, native, confined bool, mode string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if native {
+		argv := helperArgv()
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir = root
+		cmd.Env = helperEnv(mode)
+		cmd.Stdin = stdin
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		err := cmd.Run()
+		return processExitCode(cmd.ProcessState), err
 	}
+	argv := helperArgv()
+	cmd := manager.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = root
+	cmd.Env = helperEnv(mode)
+	cmd.Policy = policy
+	cmd.NoSandbox = !confined
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	return processExitCode(cmd.ProcessState), err
 }
 
-func pipelineBenchmark(confined, raw, windowsOnly bool) func(*testing.B) {
+func pipelineBenchmark(native, confined bool) func(*testing.B) {
 	return func(b *testing.B) {
-		if windowsOnly && !isWindows() {
-			b.Skip("RawOutput text transcoding differs only on Windows")
-		}
 		line := []byte("vbox benchmark payload: 0123456789abcdef\n")
 		payload := bytes.Repeat(line, (4<<20)/len(line))
 		root := b.TempDir()
 		policy := isolatedPolicy(b, root, 10, false)
 		manager := newIsolatedManager(b, root)
 		defer closeManager(b, manager)
-		options := processOptions(root, policy, confined, "copy", raw)
 		run := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			code, err := manager.RunProcess(ctx, options, bytes.NewReader(payload), io.Discard, io.Discard)
+			code, err := runProcess(ctx, manager, root, policy, native, confined, "copy", bytes.NewReader(payload), io.Discard, io.Discard)
 			skipWithoutBackend(b, err)
 			if err != nil {
 				b.Fatalf("pipeline: %v", err)
@@ -77,15 +86,14 @@ func pipelineBenchmark(confined, raw, windowsOnly bool) func(*testing.B) {
 	}
 }
 
-func cancelBenchmark(confined bool) func(*testing.B) {
+func cancelBenchmark(native, confined bool) func(*testing.B) {
 	return func(b *testing.B) {
 		root := b.TempDir()
 		policy := isolatedPolicy(b, root, 10, false)
 		manager := newIsolatedManager(b, root)
 		defer closeManager(b, manager)
-		options := processOptions(root, policy, confined, "wait", true)
 		run := func() {
-			cancel, done, cleanup, err := startCancellable(manager, options)
+			cancel, done, cleanup, err := startCancellable(manager, root, policy, native, confined)
 			if err != nil {
 				skipWithoutBackend(b, err)
 				b.Fatalf("start cancellation helper: %v", err)
@@ -93,16 +101,14 @@ func cancelBenchmark(confined bool) func(*testing.B) {
 			cancel()
 			result := <-done
 			cleanup()
-			if !errors.Is(result.err, context.Canceled) {
-				b.Fatalf("cancel error=%v code=%d", result.err, result.code)
-			}
+			checkCancelResult(b, result)
 		}
 		run()
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			b.StopTimer()
-			cancel, done, cleanup, err := startCancellable(manager, options)
+			cancel, done, cleanup, err := startCancellable(manager, root, policy, native, confined)
 			if err != nil {
 				b.Fatalf("start cancellation helper: %v", err)
 			}
@@ -111,20 +117,29 @@ func cancelBenchmark(confined bool) func(*testing.B) {
 			result := <-done
 			b.StopTimer()
 			cleanup()
-			if !errors.Is(result.err, context.Canceled) {
-				b.Fatalf("cancel error=%v code=%d", result.err, result.code)
-			}
+			checkCancelResult(b, result)
 		}
 	}
 }
 
-func startCancellable(manager *vbox.Manager, options vbox.StartOptions) (context.CancelFunc, <-chan processResult, func(), error) {
+func checkCancelResult(b *testing.B, result processResult) {
+	b.Helper()
+	if errors.Is(result.err, context.Canceled) {
+		return
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(result.err, &exitErr) {
+		b.Fatalf("cancel error=%T %v code=%d, want ExitError or context.Canceled", result.err, result.err, result.code)
+	}
+}
+
+func startCancellable(manager *vbox.Manager, root string, policy vbox.Policy, native, confined bool) (context.CancelFunc, <-chan processResult, func(), error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	stdinReader, stdinWriter := io.Pipe()
 	stdoutReader, stdoutWriter := io.Pipe()
 	done := make(chan processResult, 1)
 	go func() {
-		code, err := manager.RunProcess(ctx, options, stdinReader, stdoutWriter, io.Discard)
+		code, err := runProcess(ctx, manager, root, policy, native, confined, "wait", stdinReader, stdoutWriter, io.Discard)
 		_ = stdoutWriter.Close()
 		done <- processResult{code: code, err: err}
 	}()
@@ -170,7 +185,7 @@ func scrubEnvBenchmark(size int) func(*testing.B) {
 			input[i] = name + "=value"
 		}
 		if got := len(vbox.ScrubEnv(input)); got != want {
-			b.Fatalf("scrub len=%d want=%d", got, want)
+			b.Fatalf("scrub len=%d want %d", got, want)
 		}
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -181,8 +196,4 @@ func scrubEnvBenchmark(size int) func(*testing.B) {
 			}
 		}
 	}
-}
-
-func isWindows() bool {
-	return runtime.GOOS == "windows"
 }

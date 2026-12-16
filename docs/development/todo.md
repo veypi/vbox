@@ -14,12 +14,12 @@
 3. 能力性能基准（`bench/` 独立 module）P0/P1 及 egress/compare 已实现并完成三平台 P1、darwin P2 实机验证；固定参考机版本基线待发版，见 [benchmarks.md](benchmarks.md)。
 
 darwin 已于 2026-10-27 在 mbp 的非嵌套沙箱环境完成：`go test ./...`、
-`go test -race ./...` 全绿，`TestRunProcessUsesForcedEgressProxy` 与
+`go test -race ./...` 全绿，`TestCommandUsesForcedEgressProxy` 与
 `TestSeatbeltNetworkRulePriority` 真实执行通过（非 skip）。
 
 不可改变的原则：
 
-- 每次 `RunProcess` 以本次 `Policy` 快照为唯一权威；缓存不提供“当前权限”，也不接收权限更新。
+- 每次 `Cmd.Start` 以本次 `Policy` 快照为唯一权威；缓存不提供“当前权限”，也不接收权限更新。
 - 求值只按 `level + 原表序`；不自动改成具体规则优先，不因死行或冲突行本身拒绝。
 - vbox 只是原生进程沙箱库，不管理命令注册、命令准入或调用方配置。
 - 合法且仍有效的规则无法落实时返回 `UnsupportedError` 并拒绝启动；不过滤、降级或改道。
@@ -69,7 +69,7 @@ acquire 只创建一个 endpoint」等跨进程复用契约不再适用。
 - 域名行只对解析结果为外网 IP 的连接生效；下游连接只使用已授权 IP。
 - listener 已死时必须重建，不能分发死端口。
 - `Manager.Close` 关闭 listener、tunnel 和回收 goroutine。
-- `RunProcess` 所有错误路径都必须回收；尤其覆盖 plan 成功但 track/start 失败的路径。
+- `Cmd.Start/Wait` 所有错误路径都必须回收；尤其覆盖 plan 成功但 track/start 失败的路径。
 
 实现位于 `resource_cache.go`（FS deny 缓存）与 `egress_endpoint.go`（每进程 endpoint）。
 
@@ -268,7 +268,7 @@ PR3 → PR4a + PR4b（同一安全验收单元）→ PR4c
 | `net.go` | 具体目标/规则模式解析、通配、loopback、net level 求值 |
 | `netplan.go` | `NetCaps`、`compileNetPlan`、kernel/proxy landings |
 | `sandbox.go` | 终局写根/deny 行、deny cache、Seatbelt、策略验证 |
-| `process.go` | `RunProcess`、forced env、track/start/exit 的 lease 清理 |
+| `process.go` | `Cmd`、forced env、track/start/exit 的 lease 清理 |
 | `manager.go` / `resource_cache.go` | 缓存与 endpoint 生命周期、单飞、busy/idle 驱逐、`Close` |
 | `env.go` | 继承/调用方 env 与最后的代理 forced 阶段 |
 | `egress_endpoint.go` | endpoint lease、双 listener、认证、连接上限、关闭与隧道 |

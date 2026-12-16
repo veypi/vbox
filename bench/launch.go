@@ -9,14 +9,14 @@ import (
 type launchConfig struct {
 	rows        int
 	deny        bool
-	noSandbox   bool
+	native      bool
 	coldDeny    bool
 	coldBackend bool
 }
 
 func launchCases() []Case {
 	return []Case{
-		{Group: "launch", Name: "nosandbox", Noise: Noisy, BenchTime: "20x", Fn: launchBenchmark(launchConfig{rows: 10, noSandbox: true})},
+		{Group: "launch", Name: "native", Noise: Noisy, BenchTime: "20x", Fn: launchBenchmark(launchConfig{rows: 10, native: true})},
 		{Group: "launch", Name: "confined_warm_rows_10", Noise: Noisy, BenchTime: "20x", Fn: launchBenchmark(launchConfig{rows: 10})},
 		{Group: "launch", Name: "confined_warm_rows_500", Noise: Noisy, BenchTime: "20x", Fn: launchBenchmark(launchConfig{rows: 500})},
 		{Group: "launch", Name: "confined_warm_deny", Noise: Noisy, BenchTime: "20x", Fn: launchBenchmark(launchConfig{rows: 10, deny: true})},
@@ -31,7 +31,7 @@ func launchBenchmark(config launchConfig) func(*testing.B) {
 		root := b.TempDir()
 		policy := isolatedPolicy(b, root, config.rows, config.deny)
 		run := func(manager *vbox.Manager) {
-			code, err := runTrivial(manager, argv, root, policy, config.noSandbox)
+			code, err := runTrivial(manager, argv, root, policy, config.native)
 			skipWithoutBackend(b, err)
 			if err != nil {
 				b.Fatalf("launch: %v", err)

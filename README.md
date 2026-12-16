@@ -6,11 +6,12 @@
 **中文** | [English](README.en.md)
 
 ```go
-code, err := mgr.RunProcess(ctx, vbox.StartOptions{
-	Exec:    []string{"/usr/bin/curl", "-sS", "https://api.example.com/x"},
-	Workdir: "/srv/work",
-	Policy:  policy, // 有序 fs/net 规则快照
-}, nil, os.Stdout, os.Stderr)
+cmd := mgr.CommandContext(ctx, "/usr/bin/curl", "-sS", "https://api.example.com/x")
+cmd.Dir = "/srv/work"
+cmd.Stdout = os.Stdout
+cmd.Stderr = os.Stderr
+cmd.Policy = policy // 有序 fs/net 规则快照
+err := cmd.Run()
 ```
 
 vbox 只做一件事：拿到**你**给的规则快照，让操作系统为一个子进程落实它。配置解析、审批、
@@ -24,11 +25,11 @@ vbox 只做一件事：拿到**你**给的规则快照，让操作系统为一�
 - **一张有序规则表，`level + 原表序` 生效**：高 level 先匹配，同 level 按原表首命中；
   没有「更具体的规则胜」或隐式覆盖层，`Class` 不推导 level。
 - **内核执行，不是模拟**：macOS Seatbelt（SBPL）、Linux bubblewrap、Windows 受限令牌 +
-  显式拒绝 ACE。纯 Go、无 cgo（只依赖 `golang.org/x/sys` 与 `x/text`）。
+  显式拒绝 ACE。纯 Go、无 cgo（只依赖 `golang.org/x/sys`）。
 - **fail-closed**：本平台无法表达的规则在启动前就被拒绝；没有可用沙箱后端时报错且
   **命令不执行**——绝不静默裸跑。
-- **自带进程托管**：`context` 取消整棵进程树、输出捕获（文本或原始字节）、环境清洗、
-  资源限制、可选的阶段计时日志。
+- **自带进程托管**：`context` 取消整棵进程树、原始字节输出、环境清洗、资源限制、
+  可选的阶段计时日志。
 - **只判定不启动**：同一张表能当纯函数回答「这个进程能不能写 `/srv/work/out.txt`」，
   便于预检与测试。
 
@@ -63,11 +64,12 @@ policy := vbox.Policy{
 mgr := vbox.NewManager()
 defer mgr.Close(ctx) // 终止所有在跑的子进程
 
-code, err := mgr.RunProcess(ctx, vbox.StartOptions{
-	Exec:    []string{"/usr/bin/curl", "-sS", "https://api.example.com/x"},
-	Workdir: "/srv/work",
-	Policy:  policy,
-}, nil, os.Stdout, os.Stderr)
+cmd := mgr.CommandContext(ctx, "/usr/bin/curl", "-sS", "https://api.example.com/x")
+cmd.Dir = "/srv/work"
+cmd.Stdout = os.Stdout
+cmd.Stderr = os.Stderr
+cmd.Policy = policy
+err = cmd.Run()
 ```
 
 只想判定、不启动进程时，直接问规则集：
@@ -201,15 +203,20 @@ Windows 侧为拒绝 ACE 的幂等对账保留一份状态文件（默认
 
 ## 进程托管
 
-`RunProcess` 是唯一入口（`Manager.Close` 统一终止在跑进程）：
+普通调用使用 `vbox.Command` / `vbox.CommandContext`；需要共享缓存、日志和统一回收时使用
+`mgr.Command` / `mgr.CommandContext`（`Manager.Close` 终止在跑进程）。字段与
+`os/exec.Cmd` 对齐，支持 `Start/Wait/Run`、`Output/CombinedOutput` 和 stdio Pipe：
 
-- **环境**：默认在清洗后的宿主环境上应用 `Env` 覆盖；`ReplaceEnv` 让 `Env` 成为完整
-  环境（空列表 = 空环境）。
-- **`Argv0`**：只改展示名，不参与路径查找或权限身份；Unix 沙箱包装不支持时明确报错。
-- **`RawOutput`**：保留 stdout/stderr 原始字节与写错误，关闭 Windows 文本转码与行缓冲，
-  供协议管道与二进制命令使用；默认文本模式只刷新自己创建的包装器，不关闭调用方的 writer。
-- **`Workdir`**：只设 cwd，不授予目录权限。
-- **取消与期限**：全部由 `ctx` 承担；取消会终止整个进程树（Windows 走 Job Object）。
+- **路径与参数**：构造时按 `exec.Command` 规则解析 `Path` 并保留 `Cmd.Err`；`Args[0]`
+  是目标进程 argv0，Unix 沙箱包装不支持自定义时明确报错。
+- **环境**：`Env == nil` 时 confined 继承清洗后的宿主环境，NoSandbox 原样继承；
+  `Env != nil` 时是完整环境（非 nil 空切片 = 空环境）。沙箱强制代理变量是明确的例外。
+- **stdio**：始终保留原始字节与 writer 错误；文本转码属于调用方的输出适配层。
+- **`Dir`**：只设 cwd，不授予目录权限。
+- **退出与取消**：非零退出返回 `*exec.ExitError`，退出码读 `ProcessState.ExitCode()`；
+  `CommandContext` 默认取消会终止整个进程树（Windows 走 Job Object），不强制改写成
+  `context.Canceled`。
+- **逃逸口**：`Cmd.NoSandbox` 与 `Policy` 独立；`Manager.SetNoSandbox` 可设置全局默认。
 - **日志**：`SetLogf` 注入沙箱/执行阶段计时日志；不注入则全链静默。
 - **状态目录**：`SetStateDir(dir)` 指定持久状态目录（Windows deny ACE 对账状态文件；
   默认 `{UserConfigDir}/vbox/sandbox`）。

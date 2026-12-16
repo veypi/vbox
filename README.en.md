@@ -7,11 +7,12 @@ rule table.
 [中文](README.md) | **English**
 
 ```go
-code, err := mgr.RunProcess(ctx, vbox.StartOptions{
-	Exec:    []string{"/usr/bin/curl", "-sS", "https://api.example.com/x"},
-	Workdir: "/srv/work",
-	Policy:  policy, // ordered fs/net rule snapshot
-}, nil, os.Stdout, os.Stderr)
+cmd := mgr.CommandContext(ctx, "/usr/bin/curl", "-sS", "https://api.example.com/x")
+cmd.Dir = "/srv/work"
+cmd.Stdout = os.Stdout
+cmd.Stderr = os.Stderr
+cmd.Policy = policy // ordered fs/net rule snapshot
+err := cmd.Run()
 ```
 
 vbox does one thing: it takes a rule snapshot from *your* code and makes the operating
@@ -28,12 +29,12 @@ work are tracked in [docs/development/todo.md](docs/development/todo.md).
   rows at the same level keep first-match-wins table order. There is no specificity rule or
   implicit override layer, and `Class` never derives a level.
 - **Kernel enforcement, not emulation.** macOS Seatbelt (SBPL), Linux bubblewrap, Windows
-  restricted token + explicit deny ACEs. Pure Go, no cgo (`golang.org/x/sys` + `x/text`).
+  restricted token + explicit deny ACEs. Pure Go, no cgo (`golang.org/x/sys` only).
 - **Fail-closed.** A rule this platform cannot express is rejected before anything starts;
   a host without a usable sandbox backend reports an error and the command is *not* run.
   There is no silent fallback to running unsandboxed.
-- **Process supervision included.** Whole-tree cancellation via `context`, output capture
-  (text or raw bytes), environment scrubbing, resource limits, optional stage timing logs.
+- **Process supervision included.** Whole-tree cancellation via `context`, raw-byte output,
+  environment scrubbing, resource limits, optional stage timing logs.
 - **Decide without running.** The same rule table answers "may this process write
   `/srv/work/out.txt`?" as a pure function — useful for pre-flight checks and tests.
 
@@ -68,11 +69,12 @@ policy := vbox.Policy{
 mgr := vbox.NewManager()
 defer mgr.Close(ctx) // terminates every child still running
 
-code, err := mgr.RunProcess(ctx, vbox.StartOptions{
-	Exec:    []string{"/usr/bin/curl", "-sS", "https://api.example.com/x"},
-	Workdir: "/srv/work",
-	Policy:  policy,
-}, nil, os.Stdout, os.Stderr)
+cmd := mgr.CommandContext(ctx, "/usr/bin/curl", "-sS", "https://api.example.com/x")
+cmd.Dir = "/srv/work"
+cmd.Stdout = os.Stdout
+cmd.Stderr = os.Stderr
+cmd.Policy = policy
+err = cmd.Run()
 ```
 
 Ask the table directly when you only want a decision:
@@ -225,18 +227,24 @@ wider than the policy.
 
 ## Process management
 
-`RunProcess` is the only entry point; `Manager.Close` terminates every child still running.
+Use `vbox.Command` / `vbox.CommandContext` for independent commands. Use
+`mgr.Command` / `mgr.CommandContext` to share cache and logging and to supervise every
+running child through `Manager.Close`. Fields follow `os/exec.Cmd`; `Start/Wait/Run`,
+`Output/CombinedOutput` and stdio pipes are supported.
 
-- **Environment**: by default the scrubbed host environment plus your `Env` overrides;
-  `ReplaceEnv` makes `Env` the complete environment (empty list = empty environment).
-- **`Argv0`**: changes the displayed name only — it never affects path lookup or identity,
-  and a sandbox launcher that cannot support it reports an error instead of ignoring it.
-- **`RawOutput`**: keeps stdout/stderr as raw bytes with write errors, disabling Windows
-  text transcoding and line buffering — for protocol pipes and binary commands. The default
-  text mode flushes only the wrappers it created itself and never closes your writers.
-- **`Workdir`**: sets the working directory only; it grants no permissions.
-- **Cancellation and deadlines**: entirely via `ctx`; cancelling kills the whole process
-  tree (Job Object on Windows).
+- **Path and arguments**: construction retains native `Path` lookup and `Cmd.Err` semantics.
+  `Args[0]` is the target argv0; Unix confined launchers reject unsupported overrides.
+- **Environment**: with `Env == nil`, confined commands inherit a scrubbed host environment
+  and NoSandbox commands inherit it unchanged. A non-nil `Env` is authoritative, including
+  a non-nil empty slice. Forced sandbox proxy variables are the explicit exception.
+- **Stdio**: bytes and writer errors pass through unchanged. Text transcoding belongs to
+  the caller's output adapter, not the sandbox.
+- **`Dir`**: sets the working directory only; it grants no permissions.
+- **Exit and cancellation**: nonzero exits return `*exec.ExitError`; read the code from
+  `ProcessState.ExitCode()`. The default `CommandContext` cancellation kills the process
+  tree (Job Object on Windows) and is not rewritten to `context.Canceled`.
+- **Escape hatch**: `Cmd.NoSandbox` is independent of `Policy`; `Manager.SetNoSandbox`
+  sets the manager-wide default.
 - **Logging**: `SetLogf` receives sandbox/execution stage timings; without it the whole path is
   silent.
 - **State directory**: `SetStateDir(dir)` picks where persistent state lives (the Windows

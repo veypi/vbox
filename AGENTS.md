@@ -9,8 +9,8 @@ contracts, invariants and workflow live here.
 A Go library that runs **one child process** with a kernel-enforced filesystem/network view
 derived from an **ordered rule table handed in by the caller**. vbox owns rule evaluation,
 platform enforcement and process supervision. Callers own config parsing, approvals, grant
-lifetimes and audit. Module path `github.com/veypi/vbox`; dependencies limited to
-`golang.org/x/sys` and `golang.org/x/text` (no cgo, no `replace` in `go.mod`) — third parties
+lifetimes and audit. Module path `github.com/veypi/vbox`; the only external dependency is
+`golang.org/x/sys` (no cgo, no `replace` in `go.mod`) — third parties
 must be able to `go get` it as-is. Command registration, shell execution and product
 integration are outside this repository's scope and documentation.
 
@@ -82,9 +82,12 @@ gofmt -l .
   compile but fail closed with no backend; plan9 and js/wasip1 must fail at the package
   boundary (sentinel files `unsupported_plan9.go` / `unsupported_wasm.go`). Do not add
   platform claims without real verification.
-- **Process contract**: `RunProcess` is the only entry point; cancellation via `ctx` kills
-  the whole tree; `Argv0` is display-only; `RawOutput` keeps bytes and disables Windows text
-  transcoding; text mode never closes the caller's writers; `Workdir` grants nothing.
+- **Process contract**: `Command` / `CommandContext` and their Manager variants mirror
+  `os/exec.Cmd`; sandbox planning happens in `Start`, cleanup in `Wait`. Nonzero exits return
+  `*exec.ExitError`; cancellation kills the whole tree without forcing `context.Canceled`.
+  `Env` uses native nil/non-nil semantics (nil = inherited, scrubbed only when confined).
+  Stdio is always raw bytes; text transcoding belongs to the caller. `Dir` grants nothing.
+  Unix confined launchers reject custom argv0 rather than silently ignoring it.
 
 ## Test conventions
 

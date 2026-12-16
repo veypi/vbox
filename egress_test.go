@@ -390,10 +390,7 @@ func TestEgressProcessIsolationAndTransportReservation(t *testing.T) {
 
 func TestEgressForcedEnvironment(t *testing.T) {
 	env := processEnv(
-		[]string{"HTTP_PROXY=inherited", "NO_PROXY=example.com", "PATH=/bin"},
-		nil,
-		[]string{"HTTP_PROXY=explicit", "NO_PROXY=example.org"},
-		true,
+		[]string{"HTTP_PROXY=inherited", "NO_PROXY=example.com", "PATH=/bin", "HTTP_PROXY=explicit", "NO_PROXY=example.org"},
 		[]string{"HTTP_PROXY=forced", "HTTPS_PROXY=forced-tls"},
 	)
 	values := map[string]string{}

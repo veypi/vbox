@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func TestRunProcessUsesForcedEgressProxy(t *testing.T) {
+func TestCommandUsesForcedEgressProxy(t *testing.T) {
 	listener := listenNonLoopback(t)
 	if listener == nil {
 		t.Skip("no non-loopback IPv4 interface available")
@@ -31,21 +31,21 @@ func TestRunProcessUsesForcedEgressProxy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	target := "http://" + listener.Addr().String() + "/"
-	code, err := manager.RunProcess(ctx, StartOptions{
-		Exec: []string{"/usr/bin/curl", "--noproxy", "", "--max-time", "8", "-fsS", target},
-		Policy: Policy{
-			FS:  FSRuleSet{DefaultWrite: EffRW},
-			Net: NetRuleSet{Default: false, Rules: []NetRule{{HostPort: listener.Addr().String(), Allow: true}}},
-		},
-	}, nil, &stdout, &stderr)
-	if err != nil {
+	cmd := manager.CommandContext(ctx, "/usr/bin/curl", "--noproxy", "", "--max-time", "8", "-fsS", target)
+	cmd.Policy = Policy{
+		FS:  FSRuleSet{DefaultWrite: EffRW},
+		Net: NetRuleSet{Default: false, Rules: []NetRule{{HostPort: listener.Addr().String(), Allow: true}}},
+	}
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
 		if strings.Contains(err.Error(), "no sandbox backend") {
 			t.Skipf("Seatbelt unavailable: %v", err)
 		}
-		t.Fatalf("RunProcess: %v (stderr=%s)", err, stderr.String())
+		t.Fatalf("Command: %v (stderr=%s)", err, stderr.String())
 	}
-	if code != 0 || stdout.String() != "through-vbox-proxy" {
-		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	if stdout.String() != "through-vbox-proxy" {
+		t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }
 

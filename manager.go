@@ -13,11 +13,19 @@ var errClosed = errors.New("vbox: manager closed")
 
 // procHandle 是一次原生进程运行的内部句柄（进程组终止与 RSS 监控用）。
 type procHandle struct {
-	pid  atomic.Int64
-	done chan struct{}
+	pid      atomic.Int64
+	stopping atomic.Bool
+	done     chan struct{}
 }
 
 func (h *procHandle) PID() int { return int(h.pid.Load()) }
+
+func (h *procHandle) stop() {
+	h.stopping.Store(true)
+	killProc(h)
+}
+
+func (h *procHandle) stopRequested() bool { return h.stopping.Load() }
 
 type Manager struct {
 	mu        sync.Mutex
@@ -88,7 +96,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		select {
 		case <-h.done:
 		default:
-			killProc(h)
+			h.stop()
 		}
 	}
 	var runErr error
